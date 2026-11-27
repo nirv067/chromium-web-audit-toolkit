@@ -1,10 +1,10 @@
-# Dia Audit Toolkit
+# Chromium Web Audit Toolkit
 
-Audit public web apps through the Dia browser you already use. A local MCP server, paired browser extension, and Codex skill collect functional, visual and accessibility evidence and generate Data → Information → Analysis reports.
+Audit web apps through Chromium-based browsers with an MCP-compatible AI client. A local MCP server, paired browser extension, and audit skill collect functional, visual, and accessibility evidence and generate Data → Information → Analysis reports.
 
 ## Install
 
-Requirements: macOS, Dia, Python 3.12+, and [uv](https://docs.astral.sh/uv/). The existing Dia session is used without restarting the browser or enabling a remote-debugging port.
+Requirements: macOS, a Chromium-based browser with Manifest V3 extension support, Python 3.12+, and [uv](https://docs.astral.sh/uv/). The existing browser session is used without restarting the browser or enabling a remote-debugging port.
 
 From this source directory:
 
@@ -16,14 +16,14 @@ uv run dia-audit bridge
 
 `setup` prints the extension directory and an MCP configuration. It does not print a pairing secret. The MCP server starts the bridge automatically when it runs; the extension pairs and reconnects automatically when the local bridge is available.
 
-1. In **Dia**, open `chrome://extensions` and enable Developer mode.
+1. In your Chromium browser, open `chrome://extensions` and enable Developer mode.
 2. Choose **Load unpacked** and select this project's `extension` directory.
 3. Start the registered MCP server or run `uv run dia-audit bridge`. The extension pairs automatically; its options page reports connection status.
 4. Run `uv run dia-audit doctor`. It must report `ready: true` before live audits.
 
-Pairing grants the locally built extension debugger access to pages you select. Load it only in the intended Dia profile. Automatic pairing is limited to the extension's browser origin and the loopback bridge. The bridge secret stays in its private local state directory and the extension's local storage; it is neither printed by `setup` nor included in reports or source bundles.
+Pairing grants the locally built extension debugger access to pages you select. Load it only in the intended browser profile. Automatic pairing is limited to the extension's browser origin and the loopback bridge. The bridge secret stays in its private local state directory and the extension's local storage; it is neither printed by `setup` nor included in reports or source bundles.
 
-## Use from Codex or a supported local ChatGPT desktop chat
+## Use from MCP-compatible AI clients
 
 Install globally for Codex with:
 
@@ -31,7 +31,7 @@ Install globally for Codex with:
 uv run dia-audit install --target codex
 ```
 
-This adds the MCP server to `~/.codex/config.toml` and copies the packaged skill to `~/.agents/skills/dia-audit/`. Config updates preserve unrelated settings, are atomic, and fail closed on malformed files. Reload Codex tools and skills after installation.
+This adds the MCP server to `~/.codex/config.toml` and copies the packaged skill to `~/.agents/skills/chromium-web-audit/`. The dia-audit executable and MCP registration name remain compatibility identifiers in this release. Config updates preserve unrelated settings, are atomic, and fail closed on malformed files. Reload Codex tools and skills after installation.
 
 For manual setup, use the command and arguments printed by `setup`, or:
 
@@ -39,9 +39,9 @@ For manual setup, use the command and arguments printed by `setup`, or:
 codex mcp add dia-audit -- /absolute/path/to/.venv/bin/dia-audit --state-dir /absolute/path/to/state --output-dir /absolute/path/to/outputs/audits serve
 ```
 
-The packaged `skills/dia-audit/SKILL.md` is the source of truth. For project-only use, copy it into that project's `.agents/skills/` directory. Then ask:
+The packaged `skills/chromium-web-audit/SKILL.md` is the source of truth. For project-only use, copy it into that project's `.agents/skills/` directory. Then ask:
 
-> Use $dia-audit to audit https://my-public-app.example. Inspect public pages and the account already signed into Dia. Capture desktop, tablet and mobile-sized layouts, run accessibility checks, and export a DIA report. Compare with the previous run if available.
+> Use $chromium-web-audit to audit https://my-public-app.example. Inspect public pages and the account already signed into your selected browser. Capture desktop, tablet and mobile-sized layouts, run accessibility checks, and export a DIA report. Compare with the previous run if available.
 
 Local MCP registration does not by itself make the toolkit available to hosted ChatGPT web. The toolkit has no remote/cloud service or separate LLM API integration.
 
@@ -71,7 +71,7 @@ An audit specification contains `url`, optional `goals`, `account_role`, `requir
 - Automatic discovery can navigate same-origin links and toggle menus, tabs and details. Paths that appear to log out, delete, buy or confirm are excluded from discovery. Link inspection is heuristic; use a test session for applications where navigation itself has effects.
 - Input filling, key presses, hover, double-clicks and ordinary clicks must match the next exact step in a supplied journey. Steps use CSS selectors or fresh `ref:<reference>` values returned by inspection. For text-scoped CSS, use `css=.item >> has-text=Exact item text >> css=button`. Each target must resolve to one visible element. `has-text` filters the preceding scope by substring, and ambiguous matches are rejected.
 - Journeys that fill fields, submit forms, or press Enter require `changes_application_data: true` and explicit cleanup steps. This is also checked against live form controls at execution time. Generated form journeys are candidates only; add cleanup before starting one.
-- Password entry and file selection are manual in version one. Sign in in Dia and resume the run. No credentials need to be supplied in chat.
+- Password entry and file selection are manual in version one. Sign in in the selected browser and resume the run. No credentials need to be supplied in chat.
 - An uncertain action is not replayed. Its cursor advances before dispatch; inspect the resulting state before deliberately proceeding. To rerun a failed journey from the beginning, finish and clean up the existing run first.
 - One active run and one selected browser tab are supported at a time. Starting another run requires finishing the first.
 
@@ -104,7 +104,7 @@ A process interruption preserves the run store. Restart the MCP server with the 
 - Accessibility checks use bundled axe-core 4.14.1 and its A/AA rules through WCAG 2.2. Incomplete checks remain blocked, not passed. This is automated checking, not comprehensive accessibility certification.
 - The initial scan injects axe only in the top frame. Frame coverage is explicitly reported as incomplete.
 - Viewports are emulated in the desktop browser. Physical mobile devices, platform-specific gestures, cross-browser behavior and real-user usability need separate testing.
-- Core Web Vitals field metrics (LCP, CLS, FCP, TTFB and long tasks) are measured from the current page; this is not Lighthouse or a full browser performance trace. Team dashboards, schedules and Dia's experimental AI bridge are outside version one.
+- Core Web Vitals field metrics (LCP, CLS, FCP, TTFB and long tasks) are measured from the current page; this is not Lighthouse or a full browser performance trace. Team dashboards, schedules and browser-specific experimental AI features are outside version one.
 - A clean report indicates no recorded findings in the sampled coverage, not proof that the product has no defects.
 
 ## Development and verification
@@ -118,6 +118,6 @@ node --check extension/options.js
 uv build
 ```
 
-Tests cover actual decision rules: command expiration and uncertain outcomes, authentication boundaries, explicit tab selection, evidence integrity, assertion failures, limits, cleanup and missing comparison coverage. Tests using a fixture adapter are not represented as live Dia tests.
+Tests cover actual decision rules: command expiration and uncertain outcomes, authentication boundaries, explicit tab selection, evidence integrity, assertion failures, limits, cleanup and missing comparison coverage. Tests using a fixture adapter are not represented as live browser tests.
 
 The underlying extension architecture is adapted from [damnitjoshua/dia-mcp](https://github.com/damnitjoshua/dia-mcp) at the revision in `vendor/provenance.json`. License notices for that project and axe-core are included in `vendor/`.

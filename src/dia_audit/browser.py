@@ -92,7 +92,7 @@ class Browser:
         login_route = path.endswith(('/login', '/signin', '/sign-in', '/auth'))
         password_field = any(e.get('type') == 'password' for e in result['elements'])
         if run['spec'].get('requires_authentication') and (password_field or login_route):
-            raise AuditError('authentication_required', 'The selected page is on a sign-in route; sign in manually in Dia and resume')
+            raise AuditError('authentication_required', 'The selected page is on a sign-in route; sign in manually in the selected browser and resume')
         result['url'] = clean_url(result['url'])
         for row in result['links']:
             row['url'] = clean_url(row['url'])
@@ -433,7 +433,7 @@ class Browser:
             if not changes_application_data:
                 raise AuditError('cleanup_required', 'Form input requires a mutating journey with cleanup')
             if info['type'] in {'password', 'file', 'hidden'}:
-                raise AuditError('manual_input', 'Passwords and file selection require manual input in Dia')
+                raise AuditError('manual_input', 'Passwords and file selection require manual input in the selected browser')
             if info['tag'] == 'select':
                 selected = self.evaluate(run, '''(() => {
                   const el = window.__diaAuditTarget;

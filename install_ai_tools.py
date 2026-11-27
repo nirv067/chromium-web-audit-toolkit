@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Universal installer for Dia Audit across leading AI tools:
+Installer for the Chromium Web Audit toolkit across supported MCP clients:
 - Google Antigravity
 - Claude Desktop
 - Cursor IDE
@@ -29,7 +29,7 @@ from dia_audit.install import (
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Configure Dia Audit across leading AI assistants")
+    parser = argparse.ArgumentParser(description="Configure Chromium Web Audit for supported MCP clients")
     parser.add_argument(
         '--target',
         choices=['all', 'antigravity', 'claude', 'cursor', 'windsurf', 'codex'],
@@ -54,7 +54,7 @@ def main():
     state_dir = args.state_dir.resolve()
     output_dir = args.output_dir.resolve()
 
-    print(f"📦 Installing Dia Audit configuration for target: {args.target}")
+    print(f"📦 Installing Chromium Web Audit configuration for target: {args.target}")
     print(f"📁 Project: {project_dir}")
     print(f"📁 State Dir: {state_dir}")
     print(f"📁 Output Dir: {output_dir}\n")

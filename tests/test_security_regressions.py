@@ -197,5 +197,5 @@ def test_codex_installer_is_global_idempotent_and_copies_canonical_skill(tmp_pat
     assert parsed['mcp_servers']['dia-audit']['args'][-1] == 'serve'
     assert second.count('[mcp_servers.dia-audit]') == 1
     assert first == second
-    installed = tmp_path / '.agents/skills/dia-audit/SKILL.md'
-    assert installed.read_text() == (project / 'skills/dia-audit/SKILL.md').read_text()
+    installed = tmp_path / '.agents/skills/chromium-web-audit/SKILL.md'
+    assert installed.read_text() == (project / 'skills/chromium-web-audit/SKILL.md').read_text()

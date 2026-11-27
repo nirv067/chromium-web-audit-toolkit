@@ -92,7 +92,7 @@ def install_antigravity(project_dir: Path, state_dir: Path, output_dir: Path) ->
     home = Path.home()
     config_dir = home / '.gemini' / 'config'
     mcp_file = config_dir / 'mcp_config.json'
-    skills_dir = config_dir / 'skills' / 'dia-audit'
+    skills_dir = config_dir / 'skills' / 'chromium-web-audit'
     
     # 1. Update MCP config
     cmd_info = get_dia_audit_command(project_dir, state_dir, output_dir)
@@ -104,7 +104,7 @@ def install_antigravity(project_dir: Path, state_dir: Path, output_dir: Path) ->
     mcp_updated = update_json_file(mcp_file, update_mcp)
 
     # 2. Copy/symlink skill
-    skill_src = project_dir / 'skills' / 'dia-audit' / 'SKILL.md'
+    skill_src = project_dir / 'skills' / 'chromium-web-audit' / 'SKILL.md'
     skill_installed = False
     if skill_src.exists():
         skills_dir.mkdir(parents=True, exist_ok=True)
@@ -151,10 +151,10 @@ def install_cursor(project_dir: Path, state_dir: Path, output_dir: Path) -> dict
 
     updated = update_json_file(cursor_mcp, update_mcp)
 
-    # Copy rules to ~/.cursor/rules/dia-audit.mdc if rules directory exists
+    # Copy rules to ~/.cursor/rules/chromium-web-audit.mdc if rules directory exists
     rule_dir = home / '.cursor' / 'rules'
-    skill_src = project_dir / 'skills' / 'dia-audit' / 'SKILL.md'
-    rule_file = rule_dir / 'dia-audit.mdc'
+    skill_src = project_dir / 'skills' / 'chromium-web-audit' / 'SKILL.md'
+    rule_file = rule_dir / 'chromium-web-audit.mdc'
     rule_installed = False
     if skill_src.exists():
         rule_dir.mkdir(parents=True, exist_ok=True)
@@ -191,9 +191,9 @@ def install_windsurf(project_dir: Path, state_dir: Path, output_dir: Path) -> di
 
 def install_codex(project_dir: Path, state_dir: Path, output_dir: Path) -> dict[str, Any]:
     home = Path.home()
-    skill_src = project_dir / 'skills' / 'dia-audit' / 'SKILL.md'
+    skill_src = project_dir / 'skills' / 'chromium-web-audit' / 'SKILL.md'
     if not skill_src.is_file():
-        raise FileNotFoundError(f'Packaged dia-audit skill not found: {skill_src}')
+        raise FileNotFoundError(f'Packaged chromium-web-audit skill not found: {skill_src}')
     config_file = home / '.codex' / 'config.toml'
     command = get_dia_audit_command(project_dir, state_dir, output_dir)
     args = ', '.join(json.dumps(arg) for arg in command['args'])
@@ -205,7 +205,7 @@ def install_codex(project_dir: Path, state_dir: Path, output_dir: Path) -> dict[
         'tool_timeout_sec = 90\n'
     )
     update_codex_toml(config_file, section)
-    skill_file = home / '.agents' / 'skills' / 'dia-audit' / 'SKILL.md'
+    skill_file = home / '.agents' / 'skills' / 'chromium-web-audit' / 'SKILL.md'
     _atomic_copy(skill_src, skill_file)
     return {'tool': 'Codex', 'mcp_config': str(config_file), 'mcp_installed': True,
             'skill_file': str(skill_file), 'status': 'configured'}
