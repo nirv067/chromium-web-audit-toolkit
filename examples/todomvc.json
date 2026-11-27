@@ -1,0 +1,105 @@
+{
+  "url": "https://demo.playwright.dev/todomvc/",
+  "goals": [
+    "Validate creation, editing and filtering of disposable test todos"
+  ],
+  "account_role": "public-demo",
+  "limits": {
+    "pages": 5,
+    "journeys": 3,
+    "steps": 50,
+    "active_minutes": 15
+  },
+  "viewports": [
+    [
+      1440,
+      900
+    ],
+    [
+      768,
+      1024
+    ],
+    [
+      390,
+      844
+    ]
+  ],
+  "journeys": [
+    {
+      "id": "create-edit-filter",
+      "title": "Create a disposable todo, edit it, mark completed, and verify the Completed filter",
+      "changes_application_data": true,
+      "steps": [
+        {
+          "action": "navigate",
+          "target": "https://demo.playwright.dev/todomvc/",
+          "value": ""
+        },
+        {
+          "action": "fill",
+          "target": ".new-todo",
+          "value": "Dia audit disposable acceptance item"
+        },
+        {
+          "action": "press_key",
+          "target": ".new-todo",
+          "value": "Enter"
+        },
+        {
+          "action": "double_click",
+          "target": "css=.todo-list li >> has-text=Dia audit disposable acceptance item >> css=label",
+          "value": ""
+        },
+        {
+          "action": "fill",
+          "target": ".todo-list li.editing .edit",
+          "value": "Dia audit edited disposable acceptance item"
+        },
+        {
+          "action": "press_key",
+          "target": ".todo-list .edit",
+          "value": "Enter"
+        },
+        {
+          "action": "click",
+          "target": "css=.todo-list li >> has-text=Dia audit edited disposable acceptance item >> css=.toggle",
+          "value": ""
+        },
+        {
+          "action": "navigate",
+          "target": "https://demo.playwright.dev/todomvc/#/completed",
+          "value": ""
+        }
+      ],
+      "assertions": [
+        {
+          "id": "edited-item-visible",
+          "kind": "text_present",
+          "expected": "Dia audit edited disposable acceptance item"
+        },
+        {
+          "id": "completed-filter",
+          "kind": "url_contains",
+          "expected": "#/completed"
+        }
+      ],
+      "cleanup": [
+        {
+          "action": "navigate",
+          "target": "https://demo.playwright.dev/todomvc/#/",
+          "value": ""
+        },
+        {
+          "action": "hover",
+          "target": "css=.todo-list li >> has-text=Dia audit edited disposable acceptance item",
+          "value": ""
+        },
+        {
+          "action": "click",
+          "target": "css=.todo-list li >> has-text=Dia audit edited disposable acceptance item >> css=.destroy",
+          "value": ""
+        }
+      ]
+    }
+  ]
+}

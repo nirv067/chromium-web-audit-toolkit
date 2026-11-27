@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Dia Audit Bridge",
+  "version": "0.1.0",
+  "description": "Paired local browser bridge for evidence-led Codex audits.",
+  "permissions": [
+    "debugger",
+    "tabs",
+    "alarms",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:9779/*"
+  ],
+  "action": {
+    "default_title": "Dia Audit Bridge",
+    "default_popup": "options.html"
+  },
+  "options_page": "options.html",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  }
+}

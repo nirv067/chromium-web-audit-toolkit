@@ -1,0 +1,123 @@
+# Dia Audit Toolkit
+
+Audit public web apps through the Dia browser you already use. A local MCP server, paired browser extension, and Codex skill collect functional, visual and accessibility evidence and generate Data → Information → Analysis reports.
+
+## Install
+
+Requirements: macOS, Dia, Python 3.12+, and [uv](https://docs.astral.sh/uv/). The existing Dia session is used without restarting the browser or enabling a remote-debugging port.
+
+From this source directory:
+
+```sh
+uv sync --locked
+uv run dia-audit setup
+uv run dia-audit bridge
+```
+
+`setup` prints the extension directory and an MCP configuration. It does not print a pairing secret. The MCP server starts the bridge automatically when it runs; the extension pairs and reconnects automatically when the local bridge is available.
+
+1. In **Dia**, open `chrome://extensions` and enable Developer mode.
+2. Choose **Load unpacked** and select this project's `extension` directory.
+3. Start the registered MCP server or run `uv run dia-audit bridge`. The extension pairs automatically; its options page reports connection status.
+4. Run `uv run dia-audit doctor`. It must report `ready: true` before live audits.
+
+Pairing grants the locally built extension debugger access to pages you select. Load it only in the intended Dia profile. Automatic pairing is limited to the extension's browser origin and the loopback bridge. The bridge secret stays in its private local state directory and the extension's local storage; it is neither printed by `setup` nor included in reports or source bundles.
+
+## Use from Codex or a supported local ChatGPT desktop chat
+
+Install globally for Codex with:
+
+```sh
+uv run dia-audit install --target codex
+```
+
+This adds the MCP server to `~/.codex/config.toml` and copies the packaged skill to `~/.agents/skills/dia-audit/`. Config updates preserve unrelated settings, are atomic, and fail closed on malformed files. Reload Codex tools and skills after installation.
+
+For manual setup, use the command and arguments printed by `setup`, or:
+
+```sh
+codex mcp add dia-audit -- /absolute/path/to/.venv/bin/dia-audit --state-dir /absolute/path/to/state --output-dir /absolute/path/to/outputs/audits serve
+```
+
+The packaged `skills/dia-audit/SKILL.md` is the source of truth. For project-only use, copy it into that project's `.agents/skills/` directory. Then ask:
+
+> Use $dia-audit to audit https://my-public-app.example. Inspect public pages and the account already signed into Dia. Capture desktop, tablet and mobile-sized layouts, run accessibility checks, and export a DIA report. Compare with the previous run if available.
+
+Local MCP registration does not by itself make the toolkit available to hosted ChatGPT web. The toolkit has no remote/cloud service or separate LLM API integration.
+
+## Use from the terminal
+
+```sh
+uv run dia-audit doctor
+uv run dia-audit pages --url https://demo.playwright.dev/todomvc/
+uv run dia-audit audit https://demo.playwright.dev/todomvc/
+uv run dia-audit run examples/todomvc.json
+uv run dia-audit status RUN_ID
+uv run dia-audit status RUN_ID --resume
+uv run dia-audit finish RUN_ID
+uv run dia-audit export RUN_ID
+uv run dia-audit compare BEFORE_RUN_ID AFTER_RUN_ID
+uv run dia-audit purge RUN_ID
+```
+
+Global `--state-dir` and `--output-dir` options come before the subcommand. Defaults are `work/dia-audit-state` and `outputs/audits` under your current directory. Use absolute arguments in MCP registration so all clients address the same run store.
+
+The terminal audit explores ordinary same-origin links, captures declared viewports, and runs accessibility checks. It does not use an LLM, assign invented business requirements, or perform a real-user usability study. Codex supplies visual interpretation and evidence-linked analysis through the skill.
+
+## Journeys
+
+An audit specification contains `url`, optional `goals`, `account_role`, `requires_authentication`, `journeys`, `limits`, `viewports`, `baseline_run_id`, and `allow_private_network`. Private and localhost targets are blocked by default; set `allow_private_network: true` only for a trusted target. Unknown top-level fields are rejected. See `examples/todomvc.json` for a runnable public-demo workflow. Set `requires_authentication: true` when a signed-in session is expected; a visible password form then blocks the run for manual sign-in. This detection is a heuristic, not a complete authentication-state detector.
+
+- Automatic discovery can navigate same-origin links and toggle menus, tabs and details. Paths that appear to log out, delete, buy or confirm are excluded from discovery. Link inspection is heuristic; use a test session for applications where navigation itself has effects.
+- Input filling, key presses, hover, double-clicks and ordinary clicks must match the next exact step in a supplied journey. Steps use CSS selectors or fresh `ref:<reference>` values returned by inspection. For text-scoped CSS, use `css=.item >> has-text=Exact item text >> css=button`. Each target must resolve to one visible element. `has-text` filters the preceding scope by substring, and ambiguous matches are rejected.
+- Journeys that fill fields, submit forms, or press Enter require `changes_application_data: true` and explicit cleanup steps. This is also checked against live form controls at execution time. Generated form journeys are candidates only; add cleanup before starting one.
+- Password entry and file selection are manual in version one. Sign in in Dia and resume the run. No credentials need to be supplied in chat.
+- An uncertain action is not replayed. Its cursor advances before dispatch; inspect the resulting state before deliberately proceeding. To rerun a failed journey from the beginning, finish and clean up the existing run first.
+- One active run and one selected browser tab are supported at a time. Starting another run requires finishing the first.
+
+## Reports
+
+Each run gets a unique directory containing:
+
+| File | Contents |
+|---|---|
+| `report.md` | Evidence, check counts, findings, recommendations and explicit limitations organized using DIA. |
+| `context.json` | Versioned LLM context with claim types, confidence, source evidence, checks and missing data. |
+| `evidence.html` | Local screenshot gallery. |
+| `evidence/` | PNG captures and JSON page/accessibility/diagnostic evidence, identified by hashes. |
+| `state/runs/RUN_ID.json` | Private runtime record needed for recovery and re-export; stored outside the shareable report directory. |
+
+Inspection never returns live form values. Fill values needed for recovery stay in private runtime state; reports and exported context omit them. URLs redact known secret-bearing path segments, query parameters, and fragments. The extension does not log raw commands, and network request tracking is bounded. Page text and screenshots can still contain information visible to the signed-in user. Review evidence before sharing it externally. `dia-audit purge RUN_ID` permanently removes a completed run's private record, reports, and evidence.
+
+`audit_compare` identifies **new**, **persistent**, **resolved**, and **not rechecked** findings. It only resolves a finding when the corresponding route, named state, viewport and check were executed. Manual visual findings without a corresponding executed check remain not rechecked. Matched screenshots are linked for review; no arbitrary visual score is produced.
+
+## Limits and recovery
+
+Defaults: five pages, three journeys, fifty interaction attempts, fifteen minutes of active tool execution, and viewport sizes 1440×900, 768×1024 and 390×844. Active time excludes waiting between tool calls. Limits can be supplied in the audit spec.
+
+Missing tabs, redirects outside the app's origin, expired sessions, uncertain results and limit exhaustion block further exploration. Top-level document redirects are intercepted before leaving the approved origin. Inspect `audit_status`; sign in manually or explicitly choose the intended tab before resuming. `audit_finish` remains available for cleanup even after limits are reached, then restores viewport emulation and detaches. Cleanup errors and skipped work are retained in the report.
+
+A process interruption preserves the run store. Restart the MCP server with the same directories, inspect the active run, and finish or resume it. A bridge command that expires before delivery is discarded; a command timing out after delivery returns an uncertain result and is never automatically replayed.
+
+## Coverage boundaries
+
+- Accessibility checks use bundled axe-core 4.14.1 and its A/AA rules through WCAG 2.2. Incomplete checks remain blocked, not passed. This is automated checking, not comprehensive accessibility certification.
+- The initial scan injects axe only in the top frame. Frame coverage is explicitly reported as incomplete.
+- Viewports are emulated in the desktop browser. Physical mobile devices, platform-specific gestures, cross-browser behavior and real-user usability need separate testing.
+- Core Web Vitals field metrics (LCP, CLS, FCP, TTFB and long tasks) are measured from the current page; this is not Lighthouse or a full browser performance trace. Team dashboards, schedules and Dia's experimental AI bridge are outside version one.
+- A clean report indicates no recorded findings in the sampled coverage, not proof that the product has no defects.
+
+## Development and verification
+
+```sh
+uv sync --locked
+uv run pytest -q
+uv run ruff check src tests
+node --check extension/background.js
+node --check extension/options.js
+uv build
+```
+
+Tests cover actual decision rules: command expiration and uncertain outcomes, authentication boundaries, explicit tab selection, evidence integrity, assertion failures, limits, cleanup and missing comparison coverage. Tests using a fixture adapter are not represented as live Dia tests.
+
+The underlying extension architecture is adapted from [damnitjoshua/dia-mcp](https://github.com/damnitjoshua/dia-mcp) at the revision in `vendor/provenance.json`. License notices for that project and axe-core are included in `vendor/`.

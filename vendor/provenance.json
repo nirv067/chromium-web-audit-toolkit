@@ -1,0 +1,7 @@
+{
+  "project": "https://github.com/damnitjoshua/dia-mcp",
+  "revision": "cafcecba0fd99f7ddc60fa7ab47ab9d9b80a2a2a",
+  "license": "MIT",
+  "adapted_components": ["extension/background.js command dispatch and lifecycle patterns", "tools/bridge.py long-poll architecture"],
+  "changes": ["paired loopback authentication", "expiring requests", "no command replay", "explicit tab binding", "restricted operation surface", "redacted evidence"]
+}

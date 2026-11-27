@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dia-audit-toolkit"
+version = "0.1.0"
+description = "Local evidence-led public web app audits through Dia and Codex"
+requires-python = ">=3.12"
+dependencies = ["fastmcp>=3.0,<4", "pydantic>=2.10,<3", "pillow>=10.0.0"]
+
+[project.scripts]
+dia-audit = "dia_audit.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "pytest-asyncio>=0.25,<2", "ruff>=0.12,<1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dia_audit"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"extension" = "dia_audit/extension"
+"vendor" = "dia_audit/vendor"
+"skills" = "dia_audit/skills"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
