@@ -167,6 +167,46 @@ class Store:
     def set_active(self, run_id: str | None) -> None:
         atomic_json(self.state / 'active.json', {'run_id': run_id})
 
+    def recent_runs(self, limit: int = 20) -> list[dict]:
+        """Read a compact run index without migrating or otherwise changing saved runs."""
+        if not 1 <= limit <= 1000:
+            raise AuditError('invalid_limit', 'Run list limit must be between 1 and 1000')
+        runtime_dir = self.state / 'runs'
+        candidates = list(runtime_dir.glob('*.json')) if runtime_dir.exists() else []
+        candidates += list(self.output.glob('*/run.json'))
+        by_id: dict[str, dict] = {}
+        active_id = self.active()
+        for path in candidates:
+            try:
+                run = json.loads(path.read_text(encoding='utf-8'))
+                run_id = run.get('id', '')
+                if not re.fullmatch(r'[0-9a-f]{32}', run_id):
+                    continue
+                # Only accept the two layouts written by Store.save and the legacy exporter.
+                if path.parent == runtime_dir and path.stem != run_id:
+                    continue
+                if path.name == 'run.json' and path.parent.name != run_id:
+                    continue
+                spec = run.get('spec', {})
+                raw_url = spec.get('url', '')
+                if not raw_url:
+                    continue
+                item = {
+                    'id': run_id,
+                    'created_at': str(run.get('created_at') or run.get('updated_at') or ''),
+                    'status': str(run.get('status', 'unknown')),
+                    'target': clean_url(raw_url),
+                    'active': run_id == active_id,
+                    'pages_visited': len(run.get('visited', [])),
+                    'findings_total': len(run.get('findings', [])),
+                }
+                # The private runtime file takes precedence if a legacy copy remains.
+                if run_id not in by_id or path.parent == runtime_dir:
+                    by_id[run_id] = item
+            except (OSError, ValueError, TypeError):
+                continue
+        return sorted(by_id.values(), key=lambda item: (item['created_at'], item['id']), reverse=True)[:limit]
+
     def evidence(self, run: dict, kind: str, data: dict | bytes, meta: dict) -> dict:
         import uuid
         eid = uuid.uuid4().hex
