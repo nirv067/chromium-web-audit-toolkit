@@ -11,7 +11,7 @@ Audit web apps through Chromium-based browsers with an MCP-compatible AI client.
 - **Review responsive states.** Capture screenshots at declared desktop, tablet and mobile-sized viewports, with named page states and SHA-256 evidence identifiers. Add severity-colored annotations to screenshots when a finding has a selector.
 - **Check accessibility.** Run bundled axe-core checks for WCAG 2.2 A/AA rules. Store rule results as evidence-backed findings and report incomplete checks and frame-coverage limits explicitly.
 - **Measure quality signals.** Collect console errors and warnings, check visited same-origin links for HTTP errors, measure LCP, CLS, FCP, TTFB and long tasks, and inspect CSS design tokens, colors and typography.
-- **Export evidence and compare runs.** Produce a Markdown report, machine-readable `context.json`, evidence JSON/PNGs and a local screenshot gallery. Compare runs as new, persistent, resolved or not rechecked; analyze quality, defect and performance trends over time.
+- **Export evidence and compare runs.** Produce a local HTML report viewer, prioritized Markdown summary, detailed report, portable findings JSON, issue drafts, machine-readable `context.json`, and a screenshot gallery. Compare runs as new, persistent, resolved or not rechecked; analyze quality, defect and performance trends over time.
 - **Resume and recover safely.** Persist run state, inspect progress and blocking reasons, resume without replaying uncertain actions, finish declared cleanup, and re-export partial runs without marking unfinished checks as passed.
 - **Protect sensitive data.** Public HTTP(S) targets are the default; private-network targets need explicit opt-in. Reports omit live form values, redact known URL secrets and keep private recovery state separate from shareable output. Purge removes a completed run and its evidence.
 - **Use from MCP clients or the terminal.** Install the server and packaged skill for Codex, Antigravity, Claude, Cursor or Windsurf, or use the `chromium-audit` CLI directly.
@@ -32,7 +32,7 @@ The MCP server exposes these tools:
 | `audit_export`, `audit_compare`, `audit_trend` | Export a run, compare two runs, or review trends across prior runs. |
 | `audit_finish`, `audit_purge` | Run declared cleanup and detach, or permanently remove a completed run. |
 
-The CLI provides setup and connection diagnostics (`setup`, `doctor`, `bridge`), safe starter plans and previews (`quickstart`, `preview`), MCP serving and client installation (`serve`, `install`), tab listing and bounded discovery (`pages`, `audit`), specification-based journeys (`run`), and run lifecycle commands (`status`, `finish`, `export`, `compare`, `purge`).
+The CLI provides setup and connection diagnostics (`setup`, `doctor`, `bridge`), safe starter plans and previews (`quickstart`, `preview`), MCP serving and client installation (`serve`, `install`), tab listing and bounded discovery (`pages`, `audit`), specification-based journeys (`run`), recent-run listing (`runs`), watchable progress (`status --watch`), and run lifecycle commands (`finish`, `export`, `compare`, `purge`).
 
 ## Install
 
@@ -87,7 +87,9 @@ uv run chromium-audit doctor
 uv run chromium-audit pages --url https://demo.playwright.dev/todomvc/
 uv run chromium-audit audit https://demo.playwright.dev/todomvc/
 uv run chromium-audit run examples/todomvc.json
+uv run chromium-audit runs
 uv run chromium-audit status RUN_ID
+uv run chromium-audit status RUN_ID --watch
 uv run chromium-audit status RUN_ID --resume
 uv run chromium-audit finish RUN_ID
 uv run chromium-audit export RUN_ID
@@ -119,6 +121,7 @@ Each run gets a unique directory containing:
 | File | Contents |
 |---|---|
 | `report.md` | Evidence, check counts, findings, recommendations and explicit limitations organized into captured evidence, findings and analysis. |
+| `report.html` | Offline, keyboard-friendly report viewer joining the overview, findings, evidence, check statuses, human-review items and limitations. |
 | `summary.md` | Short, severity-ordered audience summary with finding status, expected/actual behavior, reproduction steps and evidence links. |
 | `findings.json` | Portable tracker-friendly findings data with no local evidence file paths. Finding text and linked evidence may contain private app content; review it before sharing. |
 | `issue-drafts.md` | Copy/paste-ready issue drafts for findings. It does not post to an external service; review the app content before sharing. |
