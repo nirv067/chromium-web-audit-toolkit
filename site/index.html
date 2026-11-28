@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="description" content="Evidence-backed web app audits through the Chromium browser you already use.">
+<title>See your web app clearly — Chromium Web Audit Toolkit</title>
+<style>
+
+:root{font:16px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:#18231f;background:#f4f2eb;--ink:#18231f;--paper:#f4f2eb;--white:#fffefa;--green:#173b31;--lime:#cbf36a;--muted:#66736c;--line:#d7d8ce;--orange:#ee744d}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0}
+a{color:inherit}
+a:focus-visible{outline:3px solid var(--orange);outline-offset:4px}
+.wrap{width:min(1160px,calc(100% - 40px));margin:auto}
+.top{display:flex;align-items:center;justify-content:space-between;padding:20px 0;border-bottom:1px solid var(--line)}
+.brand{display:flex;gap:10px;align-items:center;text-decoration:none;font-weight:750;letter-spacing:-.03em}
+.mark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--green);color:var(--lime);font-size:20px}
+.nav{display:flex;align-items:center;gap:22px;font-size:14px}
+.nav a{text-decoration:none}
+.button{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:45px;padding:0 18px;border:1px solid var(--ink);border-radius:999px;text-decoration:none;font-weight:700}
+.button.dark{background:var(--ink);color:var(--white)}
+.button.lime{background:var(--lime);border-color:var(--lime)}
+.hero{display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:center;padding:82px 0 90px}
+.eyebrow{color:#426044;text-transform:uppercase;letter-spacing:.12em;font-size:11px;font-weight:800}
+.eyebrow:before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:#82b731}
+h1{max-width:630px;margin:20px 0 18px;font-size:clamp(48px,7vw,82px);line-height:.97;letter-spacing:-.075em;font-weight:730}
+h1 em{color:#58863c;font-style:normal}
+.lead{max-width:550px;margin:0;color:#536159;font-size:19px}
+.actions{display:flex;flex-wrap:wrap;gap:11px;margin-top:28px}
+.micro{display:flex;flex-wrap:wrap;gap:15px;margin-top:22px;color:var(--muted);font-size:12px}
+.micro span:before{content:"✓";margin-right:6px;color:#58863c;font-weight:900}
+.window{margin:0;position:relative;padding:14px;border:1px solid #314940;border-radius:20px;background:#10221c;box-shadow:0 24px 70px #263b3026;transform:rotate(1deg)}
+.chrome{display:flex;gap:6px;align-items:center;height:26px;padding:0 5px 9px;color:#a9b8af;font-size:10px}
+.chrome i{width:7px;height:7px;border-radius:50%;background:#62736a}
+.address{flex:1;margin-left:12px;padding:4px 11px;border-radius:99px;background:#1c3028}
+.audit{padding:20px;border-radius:12px;background:#f7f7f1}
+.audit-head{display:flex;justify-content:space-between;gap:10px;padding-bottom:14px;border-bottom:1px solid #dce0d7}
+.audit-head strong{font-size:14px}
+.pill{padding:4px 8px;border-radius:99px;background:#e4f1d3;color:#355f37;font-size:9px;font-weight:800}
+.url{margin:13px 0;color:#738078;font-size:11px}
+.finding{display:grid;grid-template-columns:27px 1fr auto;gap:9px;align-items:start;padding:12px 0;border-top:1px solid #e1e3dc}
+.sev{display:grid;place-items:center;width:25px;height:25px;border-radius:7px;background:#ffded2;color:#6e301f;font-weight:900}
+.finding strong{display:block;font-size:12px;line-height:1.3}
+.finding small{color:#718078;font-size:10px}
+.finding b{color:#52635b;font-size:9px}
+.evidence{display:flex;align-items:center;gap:10px;margin-top:12px;padding:11px;border:1px solid #dfe2d9;border-radius:9px;background:#eeefe9;color:#59665e;font-size:10px}
+.thumb{width:76px;height:42px;border-radius:5px;background:linear-gradient(160deg,#d8e9d5 0 42%,#fbfbf5 42%);position:relative}
+.thumb:after{content:"";position:absolute;inset:12px 10px;height:4px;background:#b6c5b9;box-shadow:0 8px #ccd4cc,0 16px #ccd4cc}
+.float{position:absolute;right:-16px;bottom:20px;padding:12px 15px;border:1px solid #d6dfca;border-radius:12px;background:#fffefa;box-shadow:0 10px 30px #1d31251f;font-size:11px}
+.float b{display:block;font-size:12px}
+.section{padding:75px 0;border-top:1px solid var(--line)}
+.section-head{display:flex;align-items:end;justify-content:space-between;gap:28px;margin-bottom:30px}
+h2{max-width:650px;margin:10px 0 0;font-size:clamp(34px,5vw,53px);line-height:1.05;letter-spacing:-.06em}
+.section-head p{max-width:390px;margin:0;color:var(--muted)}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.step{min-height:190px;padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--white)}
+.num{color:#829084;font-size:10px;letter-spacing:.08em;font-weight:800}
+.art{display:grid;place-items:center;width:40px;height:40px;margin:18px 0 14px;border-radius:11px;background:#e7efda;color:var(--green);font-size:20px}
+.step h3{margin:0 0 6px;font-size:16px}
+.step p{margin:0;color:var(--muted);font-size:13px}
+.demo{display:grid;grid-template-columns:.85fr 1.15fr;gap:34px;align-items:center;padding:32px;border-radius:19px;background:var(--green);color:#f4f4eb}
+.demo h2{color:#fffefa}
+.demo p{color:#bfcec4}
+.label{display:inline-block;padding:5px 9px;border:1px solid #59766a;border-radius:99px;color:var(--lime);font-size:9px;font-weight:800;letter-spacing:.1em;text-transform:uppercase}
+.preview{padding:19px;border-radius:13px;background:var(--white);color:var(--ink)}
+.preview header{display:flex;justify-content:space-between;padding-bottom:13px;border-bottom:1px solid var(--line);font-size:12px}
+.preview header span{color:var(--muted);font-size:10px}
+.row{display:grid;grid-template-columns:9px 1fr auto;gap:9px;align-items:center;margin-top:13px;font-size:11px}
+.row i{width:8px;height:8px;border-radius:50%;background:#ee744d}
+.row:nth-child(3) i{background:#e5b948}
+.row:nth-child(4) i{background:#92b85c}
+.row small{color:var(--muted)}
+.install{display:grid;grid-template-columns:1fr 1fr;gap:15px}
+.card{padding:23px;border:1px solid var(--line);border-radius:15px;background:var(--white)}
+.card h3{margin:8px 0;font-size:19px}
+.card p{color:var(--muted);font-size:13px}
+pre{overflow:auto;margin:14px 0 0;padding:14px;border-radius:9px;background:#182820;color:#e8f0e7;font:11px/1.8 ui-monospace,SFMono-Regular,Menlo,monospace}
+.trust{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.trust article{padding-top:14px;border-top:2px solid #a7c477}
+.trust h3{margin:8px 0;font-size:16px}
+.trust p{margin:0;color:var(--muted);font-size:13px}
+.foot{display:flex;justify-content:space-between;gap:20px;padding:24px 0 36px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+.foot a{color:var(--ink)}
+
+@media(max-width:850px){.hero{grid-template-columns:1fr;gap:42px;padding:60px 0}
+.window{width:min(560px,calc(100% - 12px));margin:auto}
+.steps{grid-template-columns:repeat(2,1fr)}
+.demo{grid-template-columns:1fr}
+}
+@media(max-width:600px){.wrap{width:calc(100% - 28px)}
+.top{padding:14px 0}
+.nav{gap:12px}
+.nav>a:not(.button){display:none}
+.hero{padding:45px 0 55px}
+.lead{font-size:17px}
+.window{padding:8px}
+.audit{padding:14px}
+.float{right:-7px;bottom:-20px}
+.section{padding:55px 0}
+.section-head{display:block}
+.section-head p{margin-top:12px}
+.steps{gap:8px}
+.step{min-height:180px;padding:14px}
+.demo{padding:21px}
+.install,.trust{grid-template-columns:1fr}
+.foot{flex-direction:column}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}
+}
+
+</style>
+</head>
+<body>
+<header class="wrap top">
+<a class="brand" href="#top">
+<span class="mark" aria-hidden="true">◉</span>
+<span>Chromium Web Audit</span>
+</a>
+<nav class="nav" aria-label="Main navigation">
+<a href="#how">How it works</a>
+<a href="#trust">Trust &amp; limits</a>
+<a class="button dark" href="https://github.com/nirv067/chromium-web-audit-toolkit#install">Install <span aria-hidden="true">↗</span>
+</a>
+</nav>
+</header>
+<main id="top">
+<section class="wrap hero" aria-labelledby="hero-title">
+<div>
+<span class="eyebrow">Your browser. Your evidence. Your call.</span>
+<h1 id="hero-title">See what your web app <em>feels like.</em>
+</h1>
+<p class="lead">Give your AI coding agent a safe way to inspect the app in your Chromium browser, capture what it sees, and turn that evidence into clear findings.</p>
+<div class="actions">
+<a class="button dark" href="https://github.com/nirv067/chromium-web-audit-toolkit#install">Get started <span aria-hidden="true">↗</span>
+</a>
+<a class="button" href="#demo">See a sample report <span aria-hidden="true">↓</span>
+</a>
+</div>
+<div class="micro">
+<span>Uses your existing session</span>
+<span>Runs locally</span>
+<span>Review before acting</span>
+</div>
+</div>
+<figure class="window" role="img" aria-label="Illustrative audit report showing one item for human review and one passed accessibility check">
+<div class="chrome" aria-hidden="true">
+<i>
+</i>
+<i>
+</i>
+<i>
+</i>
+<span class="address">localhost · audit report</span>
+</div>
+<div class="audit">
+<div class="audit-head">
+<strong>Example audit · overview</strong>
+<span class="pill">SAMPLE DATA</span>
+</div>
+<p class="url">demo.example / shopping cart</p>
+<div class="finding">
+<span class="sev">!</span>
+<span>
+<strong>Cart total is hard to find</strong>
+<small>Visual review · needs human review</small>
+</span>
+<b>MEDIUM</b>
+</div>
+<div class="finding">
+<span class="sev">✓</span>
+<span>
+<strong>Primary action has a name</strong>
+<small>Accessibility check · evidence linked</small>
+</span>
+<b>PASS</b>
+</div>
+<div class="evidence">
+<span class="thumb" aria-hidden="true">
+</span>
+<span>Screenshot captured at desktop size<br>
+<b>Open evidence · 1 related finding</b>
+</span>
+</div>
+</div>
+<div class="float">
+<b>Evidence first</b>Findings link to what was observed.</div>
+</figure>
+</section>
+<section class="section" id="how" aria-labelledby="how-title">
+<div class="wrap">
+<div class="section-head">
+<div>
+<span class="eyebrow">A clearer way to audit</span>
+<h2 id="how-title">From page to practical next step.</h2>
+</div>
+<p>Work through your local Chromium browser, record the checks that ran, and keep incomplete coverage visible.</p>
+</div>
+<div class="steps">
+<article class="step">
+<span class="num">01 / INSPECT</span>
+<span class="art" aria-hidden="true">⌕</span>
+<h3>Look around</h3>
+<p>Explore pages and named states within the scope you choose.</p>
+</article>
+<article class="step">
+<span class="num">02 / CAPTURE</span>
+<span class="art" aria-hidden="true">▧</span>
+<h3>Keep evidence</h3>
+<p>Save screenshots, page details, accessibility checks, and performance signals.</p>
+</article>
+<article class="step">
+<span class="num">03 / EXPLAIN</span>
+<span class="art" aria-hidden="true">✳</span>
+<h3>Understand findings</h3>
+<p>Connect observations to evidence, reproduction steps, and recommendations.</p>
+</article>
+<article class="step">
+<span class="num">04 / SHARE</span>
+<span class="art" aria-hidden="true">↗</span>
+<h3>Choose what to do</h3>
+<p>Review the offline report, coverage, and decide what to fix or verify.</p>
+</article>
+</div>
+</div>
+</section>
+<section class="section" id="demo" aria-labelledby="demo-title">
+<div class="wrap demo">
+<div>
+<span class="label">Illustrative preview · not a live audit</span>
+<h2 id="demo-title">A report you can actually use.</h2>
+<p>Findings stay connected to page evidence. Automated checks, human-review observations, blocked checks, and work not run are shown separately.</p>
+<a class="button lime" href="https://github.com/nirv067/chromium-web-audit-toolkit#reports">Explore report formats <span aria-hidden="true">↗</span>
+</a>
+</div>
+<div class="preview" role="group" aria-labelledby="sample-preview-title">
+<header>
+<strong id="sample-preview-title">Sample report · demo data</strong>
+<span>Illustrative only</span>
+</header>
+<div class="row">
+<i aria-hidden="true">
+</i>
+<span>Cart total lacks visual hierarchy</span>
+<small>Needs review</small>
+</div>
+<div class="row">
+<i aria-hidden="true">
+</i>
+<span>A same-origin link returned an error</span>
+<small>Observed</small>
+</div>
+<div class="row">
+<i aria-hidden="true">
+</i>
+<span>Button accessible name check</span>
+<small>Passed</small>
+</div>
+</div>
+</div>
+</section>
+<section class="section" id="install" aria-labelledby="install-title">
+<div class="wrap">
+<div class="section-head">
+<div>
+<span class="eyebrow">Start where you work</span>
+<h2 id="install-title">A small setup. A useful first run.</h2>
+</div>
+<p>Requires macOS, Python 3.12+, uv, and a Chromium browser. Full steps and client details are in the README.</p>
+</div>
+<div class="install">
+<article class="card">
+<span class="eyebrow">For Codex</span>
+<h3>Connect the local toolkit</h3>
+<p>Install the MCP server and packaged skill, then reload Codex tools and skills.</p>
+<pre>
+<code>uv sync --locked
+uv run chromium-audit install --target codex</code>
+</pre>
+</article>
+<article class="card">
+<span class="eyebrow">For the terminal</span>
+<h3>Preview, then run</h3>
+<p>Create a starter plan, review its scope, then start the audit.</p>
+<pre>
+<code>uv run chromium-audit quickstart https://your-app.example --preset overview
+uv run chromium-audit preview chromium-audit-spec.json
+uv run chromium-audit run chromium-audit-spec.json</code>
+</pre>
+</article>
+</div>
+<p style="color:var(--muted);font-size:13px">Then load the project's <code>extension</code> folder from <code>chrome://extensions</code>. Follow the <a href="https://github.com/nirv067/chromium-web-audit-toolkit#install">complete installation guide</a>.</p>
+</div>
+</section>
+<section class="section" id="trust" aria-labelledby="trust-title">
+<div class="wrap">
+<div class="section-head">
+<div>
+<span class="eyebrow">Built to be inspectable</span>
+<h2 id="trust-title">Trust comes from clear boundaries.</h2>
+</div>
+<p>See what ran, what did not, and which conclusions still need a person to verify them.</p>
+</div>
+<div class="trust">
+<article>
+<span class="eyebrow">01 / Local</span>
+<h3>Your browser stays yours</h3>
+<p>A local MCP server and extension use your existing Chromium session. There is no hosted audit service or remote-debugging port.</p>
+</article>
+<article>
+<span class="eyebrow">02 / Controlled</span>
+<h3>Data changes need a plan</h3>
+<p>Journeys that fill or submit data require declared actions and cleanup. Password entry and file selection remain manual.</p>
+</article>
+<article>
+<span class="eyebrow">03 / Honest</span>
+<h3>Coverage is not a guarantee</h3>
+<p>Automated accessibility checks are not certification. Emulated viewports are not device tests. A clean report does not prove there are no defects.</p>
+</article>
+</div>
+</div>
+</section>
+</main>
+<footer class="wrap foot">
+<span>Chromium Web Audit Toolkit · Local-first web app audits</span>
+<span>
+<a href="https://github.com/nirv067/chromium-web-audit-toolkit">GitHub</a> · <a href="https://github.com/nirv067/chromium-web-audit-toolkit/blob/main/README.md">Read the docs</a>
+</span>
+</footer>
+</body>
+</html>
