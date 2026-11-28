@@ -36,7 +36,7 @@ def create_server(engine) -> FastMCP:
 
     @mcp.tool(annotations={'destructiveHint': False})
     def audit_status(run_id: str, resume: bool = False) -> dict:
-        """Read progress, limits, cleanup state and blocking reasons. Set resume=true only after inspecting the cause; resuming never replays an action."""
+        """Read page, viewport, journey, check and evidence progress, remaining budgets, blocker details and a suggested next action. For a blocked run, inspect and resolve the cause, then resume only after explicit user or client confirmation; resuming never replays an action."""
         return invoke(engine.status, run_id, resume)
 
     @mcp.tool(annotations={'destructiveHint': False})

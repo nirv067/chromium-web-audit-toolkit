@@ -24,7 +24,7 @@ The MCP server exposes these tools:
 |---|---|
 | `audit_pages` | List browser tabs for a specified run or target URL. |
 | `audit_start` | Start a run with an audit specification and optional selected tab. |
-| `audit_status`, `audit_select_page` | Read progress, resume after review, or bind a run to an explicit in-scope tab. |
+| `audit_status`, `audit_select_page` | Read page, check, journey and budget progress; inspect blockers and next steps; or bind a run to an explicit in-scope tab. |
 | `audit_inspect`, `audit_act`, `audit_capture` | Inspect the page, execute a declared action, and save a named state, screenshot and assertions. |
 | `audit_accessibility`, `audit_performance`, `audit_design_tokens` | Run accessibility, performance, and design-token/typography checks. |
 | `audit_generate_journeys`, `audit_compile_journey` | Generate candidate flows from page structure or prepare context for compiling a plain-language goal. |
@@ -32,7 +32,7 @@ The MCP server exposes these tools:
 | `audit_export`, `audit_compare`, `audit_trend` | Export a run, compare two runs, or review trends across prior runs. |
 | `audit_finish`, `audit_purge` | Run declared cleanup and detach, or permanently remove a completed run. |
 
-The CLI provides setup and connection diagnostics (`setup`, `doctor`, `bridge`), MCP serving and client installation (`serve`, `install`), tab listing and bounded discovery (`pages`, `audit`), specification-based journeys (`run`), and run lifecycle commands (`status`, `finish`, `export`, `compare`, `purge`).
+The CLI provides setup and connection diagnostics (`setup`, `doctor`, `bridge`), safe starter plans and previews (`quickstart`, `preview`), MCP serving and client installation (`serve`, `install`), tab listing and bounded discovery (`pages`, `audit`), specification-based journeys (`run`), and run lifecycle commands (`status`, `finish`, `export`, `compare`, `purge`).
 
 ## Install
 
@@ -80,6 +80,9 @@ Local MCP registration does not by itself make the toolkit available to hosted C
 ## Use from the terminal
 
 ```sh
+uv run chromium-audit quickstart https://my-public-app.example --preset overview
+uv run chromium-audit preview chromium-audit-spec.json
+uv run chromium-audit run chromium-audit-spec.json
 uv run chromium-audit doctor
 uv run chromium-audit pages --url https://demo.playwright.dev/todomvc/
 uv run chromium-audit audit https://demo.playwright.dev/todomvc/
@@ -91,6 +94,8 @@ uv run chromium-audit export RUN_ID
 uv run chromium-audit compare BEFORE_RUN_ID AFTER_RUN_ID
 uv run chromium-audit purge RUN_ID
 ```
+
+`quickstart` creates an overview or accessibility plan and never opens the browser. Private or localhost targets are rejected unless you explicitly pass `--allow-private-network`. `preview` prints its target, goals, screen sizes, page limit, journeys, expected assertions, possible data changes and cleanup without connecting to Chromium. Review the plan, then use `run` to start it. `doctor --format text` gives human-readable setup steps; its default JSON format remains available for scripts.
 
 Global `--state-dir` and `--output-dir` options come before the subcommand. Defaults are `work/chromium-audit-state` and `outputs/audits` under your current directory. Use absolute arguments in MCP registration so all clients address the same run store.
 
@@ -114,6 +119,9 @@ Each run gets a unique directory containing:
 | File | Contents |
 |---|---|
 | `report.md` | Evidence, check counts, findings, recommendations and explicit limitations organized into captured evidence, findings and analysis. |
+| `summary.md` | Short, severity-ordered audience summary with finding status, expected/actual behavior, reproduction steps and evidence links. |
+| `findings.json` | Portable tracker-friendly findings data with no local evidence file paths. Finding text and linked evidence may contain private app content; review it before sharing. |
+| `issue-drafts.md` | Copy/paste-ready issue drafts for findings. It does not post to an external service; review the app content before sharing. |
 | `context.json` | Versioned LLM context with claim types, confidence, source evidence, checks and missing data. |
 | `evidence.html` | Local screenshot gallery. |
 | `evidence/` | PNG captures and JSON page/accessibility/diagnostic evidence, identified by hashes. |

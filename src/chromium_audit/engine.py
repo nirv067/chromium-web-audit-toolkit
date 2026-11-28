@@ -167,7 +167,160 @@ class Engine:
                 run['events'].append({'at': now(), 'type': 'resumed', 'note': 'No actions replayed'})
                 self.store.save(run)
             return {k: run[k] for k in ['id', 'status', 'tab_id', 'steps', 'active_seconds', 'visited', 'limitations', 'cursors', 'cleanup_errors']} | {
-                'evidence_count': len(run['evidence']), 'finding_count': len(run['findings'])}
+                'evidence_count': len(run['evidence']), 'finding_count': len(run['findings']),
+                'progress': self._progress_summary(run),
+                'blocker': self._current_blocker(run),
+                'next_action': self._next_action(run)}
+
+    def _progress_summary(self, run):
+        """Summarize persisted run progress without querying or changing the browser."""
+        spec = run['spec']
+        limits = spec['limits']
+        checks = run['checks']
+        check_counts = {state: sum(check['status'] == state for check in checks)
+                        for state in ('passed', 'failed', 'blocked', 'not_run')}
+        evidence = run['evidence']
+        captures = []
+        seen_captures = set()
+        for item in evidence:
+            if item['kind'] != 'screenshot':
+                continue
+            viewport = item.get('viewport')
+            key = (item.get('url'), item.get('state'), tuple(viewport) if viewport else None)
+            if key in seen_captures:
+                continue
+            seen_captures.add(key)
+            captures.append({'url': clean_url(item['url']), 'state': item.get('state'),
+                             'viewport': list(viewport) if viewport else None})
+
+        journeys = []
+        for journey in spec.get('journeys', []):
+            cursor = run.get('cursors', {}).get(journey['id'], {})
+            steps_total = len(journey.get('steps', []))
+            cleanup_total = len(journey.get('cleanup', []))
+            steps_done = min(cursor.get('steps', 0), steps_total)
+            cleanup_done = min(cursor.get('cleanup', 0), cleanup_total)
+            journeys.append({
+                'id': journey['id'],
+                'title': journey.get('title', journey['id']),
+                'steps': {'completed': steps_done, 'total': steps_total},
+                'cleanup': {'completed': cleanup_done, 'total': cleanup_total},
+                'touched': bool(cursor.get('touched')),
+            })
+
+        active_limit_seconds = limits['active_minutes'] * 60
+        return {
+            'pages': {
+                'visited': len(run['visited']),
+                'limit': limits['pages'],
+                'remaining': max(0, limits['pages'] - len(run['visited'])),
+            },
+            'interactions': {
+                'completed': run['steps'],
+                'limit': limits['steps'],
+                'remaining': max(0, limits['steps'] - run['steps']),
+            },
+            'active_time_seconds': round(run['active_seconds'], 1),
+            'active_time_limit_seconds': active_limit_seconds,
+            'active_time_remaining_seconds': round(max(0, active_limit_seconds - run['active_seconds']), 1),
+            'declared_viewports': [list(viewport) for viewport in spec.get('viewports', [])],
+            'captured_states': captures,
+            'accessibility_scans': sum(item['kind'] == 'accessibility' for item in evidence),
+            'evidence_count': len(evidence),
+            'findings_count': len(run['findings']),
+            'checks': check_counts,
+            'journeys': journeys,
+        }
+
+    @staticmethod
+    def _current_blocker(run):
+        if run['status'] != 'blocked':
+            return None
+        blocked_event = next((event for event in reversed(run.get('events', []))
+                              if event.get('type') == 'blocked'), None)
+        if blocked_event:
+            return {'code': blocked_event.get('code', 'blocked'),
+                    'message': Engine._redact_status_urls(blocked_event.get('message', 'The run is blocked.'))}
+        if run.get('limitations'):
+            message = Engine._redact_status_urls(run['limitations'][-1])
+        else:
+            message = 'The audit was interrupted. Inspect the selected browser tab and current page state before resuming.'
+        return {'code': 'blocked', 'message': message}
+
+    @staticmethod
+    def _redact_status_urls(message):
+        """Keep blocker details useful while applying the report URL redaction rules."""
+        def redact(match):
+            value = match.group(0)
+            suffix = ''
+            while value and value[-1] in '.,);]':
+                suffix = value[-1] + suffix
+                value = value[:-1]
+            return clean_url(value) + suffix
+
+        return re.sub(r'https?://[^\s<>"\']+', redact, str(message))
+
+    @staticmethod
+    def _next_action(run):
+        status = run['status']
+        run_id = run['id']
+        time_limit = run['spec']['limits']['active_minutes'] * 60
+        time_exhausted = run['active_seconds'] >= time_limit
+        if status == 'running' and time_exhausted:
+            return {
+                'action': 'finish_audit',
+                'tool': 'audit_finish',
+                'arguments': {'run_id': run_id},
+                'message': 'The active-time budget is exhausted. Finish the audit to attempt declared cleanup, restore the browser, and export the report.',
+            }
+        if status == 'blocked':
+            blocker = Engine._current_blocker(run) or {}
+            if blocker.get('code') in {'time_limit', 'step_limit', 'page_limit'}:
+                return {
+                    'action': 'finish_audit',
+                    'tool': 'audit_finish',
+                    'arguments': {'run_id': run_id},
+                    'message': 'An exploration limit was reached. Finish the audit to attempt declared cleanup, restore the browser, and export the report; do not resume exploration.',
+                }
+            return {
+                'action': 'manual_review',
+                'tool': None,
+                'arguments': None,
+                'requires_user_confirmation': True,
+                'message': 'Inspect the blocker and current browser page, then resolve any sign-in, tab, or page issue manually. Resume only after the user or client confirms; uncertain actions are never replayed.',
+            }
+        if status in {'completed', 'completed_with_limitations'}:
+            if run.get('cleanup_errors'):
+                return {
+                    'action': 'review_cleanup',
+                    'tool': 'audit_export',
+                    'arguments': {'run_id': run_id},
+                    'message': 'Review the cleanup errors and restore the application state manually if needed. Then review or export the saved report.',
+                }
+            return {
+                'action': 'review_report',
+                'tool': 'audit_export',
+                'arguments': {'run_id': run_id},
+                'message': 'Review the saved report, evidence, and listed limitations. Export again if you need a fresh copy.',
+            }
+        unfinished = any(
+            cursor.get('steps', 0) < len(journey.get('steps', []))
+            for journey in run.get('spec', {}).get('journeys', [])
+            for cursor in [run.get('cursors', {}).get(journey['id'], {})]
+        )
+        if unfinished:
+            return {
+                'action': 'continue_declared_journey',
+                'tool': 'audit_inspect',
+                'arguments': {'run_id': run_id},
+                'message': 'Continue the next declared journey step after inspecting the current page; capture its named outcome to evaluate assertions.',
+            }
+        return {
+            'action': 'continue_audit',
+            'tool': 'audit_inspect',
+            'arguments': {'run_id': run_id},
+            'message': 'Continue inspecting and capturing the intended pages and states, run the relevant checks, then finish the audit to restore the browser and export the report.',
+        }
 
     def pages(self, run_id=None, target_url=None, allow_private_network=False):
         with self.exclusive():

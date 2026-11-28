@@ -42,7 +42,11 @@ async function refresh() {
 }
 
 document.querySelector('#retry').addEventListener('click', async () => {
-  await chrome.runtime.sendMessage({type: 'wake'});
+  try {
+    await chrome.runtime.sendMessage({type: 'wake'});
+  } catch {
+    // The status refresh below will explain when the extension worker is unavailable.
+  }
   await refresh();
 });
 
