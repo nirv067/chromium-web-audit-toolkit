@@ -10,7 +10,7 @@ from .browser import Browser
 from .engine import Engine
 from .models import AuditSpec
 from .server import create_server
-from .storage import AuditError, Store
+from .storage import AuditError, Store, clean_url
 
 
 def main(argv=None):
@@ -22,6 +22,15 @@ def main(argv=None):
         sub.add_parser(command)
     doctor = sub.add_parser('doctor', help='Check local bridge and browser readiness')
     doctor.add_argument('--format', choices=['json', 'text'], default='json', help='Use readable status and next steps (default: json)')
+    quickstart = sub.add_parser('quickstart', help='Create a safe starter audit plan without opening a browser')
+    quickstart.add_argument('url', help='HTTP(S) URL to audit; private-network access stays off by default')
+    quickstart.add_argument('--preset', choices=['overview', 'accessibility'], default='overview',
+                            help='Choose a no-interaction starting plan (default: overview)')
+    quickstart.add_argument('--output', type=Path, default=Path('chromium-audit-spec.json'),
+                             help='Where to save the audit plan (default: chromium-audit-spec.json)')
+    quickstart.add_argument('--force', action='store_true', help='Replace the output file if it already exists')
+    preview = sub.add_parser('preview', help='Review an audit plan without connecting to the browser')
+    preview.add_argument('spec', type=Path, help='JSON audit specification to preview')
     pages = sub.add_parser('pages', help='List tabs for one audit run or URL')
     pages.add_argument('--run-id')
     pages.add_argument('--url')
@@ -107,6 +116,11 @@ def main(argv=None):
                 except AuditError as e:
                     result = {'ready': False, 'code': e.code, 'message': str(e),
                               'next_step': 'Run chromium-audit bridge or start the MCP server, then load and pair the extension.'}
+            case 'quickstart':
+                result = create_quickstart(args.url, args.preset, args.output, args.force)
+            case 'preview':
+                spec = AuditSpec.model_validate_json(args.spec.read_text(encoding='utf-8'))
+                result = preview_spec(spec, args.spec)
             case 'pages':
                 result = engine.pages(args.run_id, args.url, args.allow_private_network)
             case 'audit':
@@ -131,6 +145,8 @@ def main(argv=None):
         if result is not None:
             if args.command == 'doctor' and args.format == 'text':
                 print(format_doctor(result))
+            elif args.command in {'quickstart', 'preview'}:
+                print(result['message'])
             else:
                 print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0 if args.command != 'doctor' or result.get('ready') else 1
@@ -178,6 +194,109 @@ def format_doctor(result: dict) -> str:
     if result.get('output_directory'):
         lines.extend(['', f"Reports folder: {result['output_directory']}"])
     return '\n'.join(lines)
+
+
+def create_quickstart(url: str, preset: str, output: Path, force: bool) -> dict:
+    """Write a safe starter specification; do not start a browser session."""
+    goals = {
+        'overview': [
+            'Review the site structure and visible pages at the declared screen sizes.',
+            'Run automated accessibility checks and gather browser diagnostics for discovered pages.',
+        ],
+        'accessibility': [
+            'Review the public site for automated WCAG 2.2 A/AA accessibility findings.',
+            'Inspect representative pages at desktop, tablet, and mobile-sized viewports.',
+        ],
+    }
+    spec = AuditSpec(url=url, goals=goals[preset], account_role='public visitor')
+    if output.exists() and not force:
+        raise FileExistsError(f'{output} already exists; choose another --output path or pass --force to replace it')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(spec.model_dump(mode='json', exclude_none=True), indent=2) + '\n', encoding='utf-8')
+    return {
+        'path': str(output),
+        'message': (
+            f'Created a {preset} audit plan for {clean_url(spec.url)}. No browser was opened and no page was changed.\n\n'
+            f'Next, review it with:\n  chromium-audit preview {output}\n\n'
+            f'When the plan looks right, run it with:\n  chromium-audit run {output}'
+        ),
+    }
+
+
+def preview_spec(spec: AuditSpec, path: Path) -> dict:
+    """Describe an audit plan for a person without performing browser actions."""
+    viewports = ', '.join(f'{width}×{height}' for width, height in spec.viewports)
+    lines = [
+        'Audit plan preview',
+        f'Target: {clean_url(spec.url)}',
+        f'Account role: {spec.account_role}',
+        f'Authentication expected: {"yes (you will sign in manually in the browser)" if spec.requires_authentication else "no"}',
+        f'Page limit: {spec.limits.pages}',
+        f'Screen sizes: {viewports}',
+        f'Network profile: {spec.network_profile}',
+        f'Private-network access: {"enabled by request" if spec.allow_private_network else "off"}',
+        '',
+        'Page discovery and capture do not fill forms or submit data.',
+    ]
+    if spec.journeys:
+        lines.extend(['', f'Journey plans ({len(spec.journeys)}):'])
+        for journey in spec.journeys:
+            mutating_reasons = _journey_mutation_reasons(journey)
+            lines.append(f'- {journey.title} [{journey.id}]')
+            lines.append(f'  Data changes: {"possible" if mutating_reasons else "not flagged"}')
+            if mutating_reasons:
+                lines.append(f'  Why it is flagged: {", ".join(mutating_reasons)}')
+            lines.append('  Steps:')
+            for index, action in enumerate(journey.steps, 1):
+                lines.append(f'    {index}. {_describe_action(action)}')
+            if journey.assertions:
+                lines.append('  Checks:')
+                for assertion in journey.assertions:
+                    lines.append(f'    - {assertion.kind}: {assertion.expected}')
+            if journey.cleanup:
+                lines.append('  Cleanup steps:')
+                for index, action in enumerate(journey.cleanup, 1):
+                    lines.append(f'    {index}. {_describe_action(action)}')
+            else:
+                lines.append('  Cleanup: none declared')
+            if mutating_reasons and journey.cleanup:
+                lines.append('  Review the cleanup steps and test account before running this journey.')
+    else:
+        lines.extend(['', 'Journeys: none. This plan only discovers pages and captures/checks them.'])
+    lines.extend([
+        '',
+        'This preview is read-only; it does not connect to Chromium or execute a journey.',
+        f'Run only after reviewing the plan: chromium-audit run {path}',
+    ])
+    return {'path': str(path), 'message': '\n'.join(lines)}
+
+
+def _describe_action(action) -> str:
+    raw_target = clean_url(action.target) if action.action == 'navigate' and action.target else action.target
+    target = f' on {raw_target}' if raw_target else ''
+    if action.action == 'fill':
+        value = ' (text value hidden)'
+    else:
+        value = f' ({action.value})' if action.value else ''
+    return f'{action.action}{target}{value}'
+
+
+def _journey_mutation_reasons(journey) -> list[str]:
+    reasons = []
+    if journey.changes_application_data:
+        reasons.append('journey is marked as changing application data')
+    for action in journey.steps:
+        if action.action == 'fill':
+            reasons.append('fills a form or editable field')
+            break
+    for action in journey.steps:
+        if action.action == 'press_key' and action.value.lower() in {'enter', 'return'}:
+            reasons.append('presses Enter, which may submit a form')
+            break
+    risky_terms = ('submit', 'save', 'delete', 'remove', 'purchase', 'checkout', 'confirm', 'send', 'create', 'update', 'subscribe', 'register')
+    if any(any(term in action.target.lower() for term in risky_terms) for action in journey.steps):
+        reasons.append('targets a control that appears to change data')
+    return reasons
 
 
 if __name__ == '__main__':
