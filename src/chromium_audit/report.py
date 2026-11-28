@@ -54,6 +54,41 @@ def _shareable_findings(run: dict) -> dict:
     }
 
 
+def _write_issue_drafts(base, run: dict) -> None:
+    """Write offline, copy/paste issue drafts without local evidence paths."""
+    lines = [
+        '# Issue drafts', '',
+        'Copy a draft into your issue tracker or pull request when useful. These drafts are not posted automatically.',
+        'Finding text and evidence IDs may refer to user-visible or private application content. Review before sharing.',
+        'Only recorded severity, verification status and evidence are included; no business impact is inferred.', '',
+    ]
+    findings = _sorted_findings(run['findings'])
+    if not findings:
+        lines += ['No issue drafts were generated because this audit recorded no findings.', '']
+    for finding in findings:
+        status = _finding_evidence_status(finding)
+        lines += [
+            f"## [{finding['severity'].upper()}] {finding['title']}", '',
+            f"**Recorded severity:** {finding['severity']}  ",
+            f"**Evidence status:** {status}  ",
+            f"**Claim type:** {finding['claim_type']}  ",
+            f"**Confidence:** {finding['confidence']}  ",
+            f"**Finding ID:** `{finding['id']}`", '',
+            '### Description', '', finding['description'], '',
+            '### Expected and actual', '',
+            f"- Expected: {finding['expected_result']}",
+            f"- Actual: {finding['actual_result']}", '',
+            '### Reproduction', '',
+        ]
+        if finding.get('reproduction_steps'):
+            lines += [f'{index}. {step}' for index, step in enumerate(finding['reproduction_steps'], 1)]
+        else:
+            lines.append('No reproduction steps were recorded.')
+        lines += ['', '### Suggested next step', '', finding['recommendation'], '',
+                  f"**Evidence IDs:** {', '.join(finding['evidence_ids']) or 'none'}", '']
+    (base / 'issue-drafts.md').write_text('\n'.join(lines), encoding='utf-8')
+
+
 def _write_summary(base, run: dict, counts: dict[str, int]) -> None:
     findings = _sorted_findings(run['findings'])
     evidence_by_id = {e['id']: e for e in run['evidence']}
@@ -103,7 +138,7 @@ def _write_summary(base, run: dict, counts: dict[str, int]) -> None:
         lines += ['## Limits to keep in mind', '']
         lines += ['- ' + item for item in dict.fromkeys(run['limitations'])]
         lines.append('')
-    lines += ['Full details: [report.md](report.md) · [screenshots](evidence.html) · [tracker-friendly findings](findings.json).', '']
+    lines += ['Full details: [report.md](report.md) · [screenshots](evidence.html) · [tracker-friendly findings](findings.json) · [copy/paste issue drafts](issue-drafts.md).', '']
     (base / 'summary.md').write_text('\n'.join(lines), encoding='utf-8')
 
 
@@ -193,11 +228,13 @@ def export(store, run):
         lines += ['', '### Cleanup issues', '', '```json', json.dumps(run['cleanup_errors'], indent=2), '```']
     lines += ['', 'Audience summary: [summary.md](summary.md).',
               'Tracker-friendly findings: [findings.json](findings.json).',
+              'Copy/paste issue drafts: [issue-drafts.md](issue-drafts.md).',
               'Machine-readable context: [context.json](context.json).', '']
     (base / 'report.md').write_text('\n'.join(lines), encoding='utf-8')
     shareable = _shareable_findings(run)
     atomic_json(base / 'findings.json', shareable)
     _write_summary(base, run, counts)
+    _write_issue_drafts(base, run)
     # A simple evidence viewer, not an application dashboard.
     cards = []
     for e in run['evidence']:
@@ -206,6 +243,7 @@ def export(store, run):
     (base / 'evidence.html').write_text("<!doctype html><html lang='en'><meta charset='utf-8'><title>Chromium audit evidence</title><style>body{font:16px system-ui;margin:32px;background:#f5f7f6;color:#203b30}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:24px}figure{margin:0;background:white;padding:16px}img{max-width:100%}figcaption{overflow-wrap:anywhere;margin-bottom:12px}</style><h1>Audit screenshots</h1><p>Viewport emulation; compare identical states and dimensions.</p><main>" + ''.join(cards) + '</main></html>', encoding='utf-8')
     return {k: str(base / v) for k, v in [
         ('report', 'report.md'), ('summary', 'summary.md'), ('findings', 'findings.json'),
+        ('issue_drafts', 'issue-drafts.md'),
         ('context', 'context.json'), ('evidence_viewer', 'evidence.html'),
     ]}
 
