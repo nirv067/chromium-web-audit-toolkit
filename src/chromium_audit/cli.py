@@ -18,8 +18,10 @@ def main(argv=None):
     parser.add_argument('--state-dir', type=Path, default=Path(os.environ.get('CHROMIUM_AUDIT_STATE_DIR', 'work/chromium-audit-state')))
     parser.add_argument('--output-dir', type=Path, default=Path(os.environ.get('CHROMIUM_AUDIT_OUTPUT_DIR', 'outputs/audits')))
     sub = parser.add_subparsers(dest='command', required=True)
-    for command in ['setup', 'doctor', 'bridge', 'serve']:
+    for command in ['setup', 'bridge', 'serve']:
         sub.add_parser(command)
+    doctor = sub.add_parser('doctor', help='Check local bridge and browser readiness')
+    doctor.add_argument('--format', choices=['json', 'text'], default='json', help='Use readable status and next steps (default: json)')
     pages = sub.add_parser('pages', help='List tabs for one audit run or URL')
     pages.add_argument('--run-id')
     pages.add_argument('--url')
@@ -127,7 +129,10 @@ def main(argv=None):
             case 'compare':
                 result = engine.compare(args.before, args.after)
         if result is not None:
-            print(json.dumps(result, indent=2, ensure_ascii=False))
+            if args.command == 'doctor' and args.format == 'text':
+                print(format_doctor(result))
+            else:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0 if args.command != 'doctor' or result.get('ready') else 1
     except KeyboardInterrupt:
         return 130
@@ -137,6 +142,42 @@ def main(argv=None):
     except Exception as e:
         print(json.dumps({'error': True, 'code': 'internal_error', 'message': f'Unexpected {type(e).__name__}; inspect the saved run before retrying. No action was replayed.'}))
         return 1
+
+
+def format_doctor(result: dict) -> str:
+    """Render bridge diagnostics as a short checklist for people."""
+    bridge = result.get('bridge')
+    if result.get('ready'):
+        lines = [
+            'Chromium Web Audit is ready.',
+            'Local bridge: running',
+            'Browser extension: connected',
+            '',
+            'Next: start an audit with your MCP client or run:',
+            '  uv run chromium-audit audit https://your-site.example',
+        ]
+    elif bridge and bridge.get('ok'):
+        lines = [
+            'The local bridge is running, but the browser extension is not connected yet.',
+            'Next steps:',
+            '  1. Open chrome://extensions and make sure Chromium Web Audit Bridge is enabled.',
+            '  2. Open the extension options page and choose “Retry connection”.',
+            '  3. Run this check again: uv run chromium-audit doctor --format text',
+        ]
+    else:
+        lines = [
+            'The local audit connection is not ready.',
+            f"Details: {result.get('message', 'The local bridge did not respond.')}",
+            'Next steps:',
+            '  1. Start your MCP server or run: uv run chromium-audit bridge',
+            '  2. Make sure the unpacked browser extension is enabled in chrome://extensions.',
+            '  3. Run this check again: uv run chromium-audit doctor --format text',
+        ]
+    if result.get('active_run'):
+        lines.extend(['', f"Active audit: {result['active_run']}"])
+    if result.get('output_directory'):
+        lines.extend(['', f"Reports folder: {result['output_directory']}"])
+    return '\n'.join(lines)
 
 
 if __name__ == '__main__':
