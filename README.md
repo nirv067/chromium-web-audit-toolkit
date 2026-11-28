@@ -1,6 +1,38 @@
 # Chromium Web Audit Toolkit
 
-Audit web apps through Chromium-based browsers with an MCP-compatible AI client. A local MCP server, paired browser extension, and audit skill collect functional, visual, and accessibility evidence and generate Data → Information → Analysis reports.
+Audit web apps through Chromium-based browsers with an MCP-compatible AI client. A local MCP server, paired browser extension, and audit skill collect functional, visual, performance, design-system and accessibility evidence in a reusable audit record.
+
+## Feature highlights
+
+- **Use your existing Chromium session.** The extension works with Google Chrome, Brave, Arc and Edge, including a profile where you are already signed in. The toolkit does not restart the browser or require a remote-debugging port.
+- **Keep browser access local.** The MCP server and extension communicate through an authenticated loopback bridge. Pairing and reconnecting are automatic; pairing secrets are stored locally and are not printed by setup or included in reports.
+- **Audit real page flows.** Inspect visible text, links, headings, controls, ARIA widgets and Shadow DOM. Discover same-origin pages, generate candidate journeys from forms and navigation, or compile a plain-language goal into a reviewable journey.
+- **Control interactions and cleanup.** Run declared, step-by-step journeys with clicks, typing, key chords, hover, scrolling, dragging and waits. Assertions check named outcomes; data-changing journeys require explicit cleanup. Password entry and file selection stay manual in the browser.
+- **Review responsive states.** Capture screenshots at declared desktop, tablet and mobile-sized viewports, with named page states and SHA-256 evidence identifiers. Add severity-colored annotations to screenshots when a finding has a selector.
+- **Check accessibility.** Run bundled axe-core checks for WCAG 2.2 A/AA rules. Store rule results as evidence-backed findings and report incomplete checks and frame-coverage limits explicitly.
+- **Measure quality signals.** Collect console errors and warnings, check visited same-origin links for HTTP errors, measure LCP, CLS, FCP, TTFB and long tasks, and inspect CSS design tokens, colors and typography.
+- **Export evidence and compare runs.** Produce a Markdown report, machine-readable `context.json`, evidence JSON/PNGs and a local screenshot gallery. Compare runs as new, persistent, resolved or not rechecked; analyze quality, defect and performance trends over time.
+- **Resume and recover safely.** Persist run state, inspect progress and blocking reasons, resume without replaying uncertain actions, finish declared cleanup, and re-export partial runs without marking unfinished checks as passed.
+- **Protect sensitive data.** Public HTTP(S) targets are the default; private-network targets need explicit opt-in. Reports omit live form values, redact known URL secrets and keep private recovery state separate from shareable output. Purge removes a completed run and its evidence.
+- **Use from MCP clients or the terminal.** Install the server and packaged skill for Codex, Antigravity, Claude, Cursor or Windsurf, or use the `chromium-audit` CLI directly.
+
+## MCP functionality
+
+The MCP server exposes these tools:
+
+| Tool | Function |
+|---|---|
+| `audit_pages` | List browser tabs for a specified run or target URL. |
+| `audit_start` | Start a run with an audit specification and optional selected tab. |
+| `audit_status`, `audit_select_page` | Read progress, resume after review, or bind a run to an explicit in-scope tab. |
+| `audit_inspect`, `audit_act`, `audit_capture` | Inspect the page, execute a declared action, and save a named state, screenshot and assertions. |
+| `audit_accessibility`, `audit_performance`, `audit_design_tokens` | Run accessibility, performance, and design-token/typography checks. |
+| `audit_generate_journeys`, `audit_compile_journey` | Generate candidate flows from page structure or prepare context for compiling a plain-language goal. |
+| `audit_check_links`, `audit_record_finding`, `audit_annotate_screenshot` | Check visited links, record evidence-linked findings, and annotate screenshot evidence. |
+| `audit_export`, `audit_compare`, `audit_trend` | Export a run, compare two runs, or review trends across prior runs. |
+| `audit_finish`, `audit_purge` | Run declared cleanup and detach, or permanently remove a completed run. |
+
+The CLI provides setup and connection diagnostics (`setup`, `doctor`, `bridge`), MCP serving and client installation (`serve`, `install`), tab listing and bounded discovery (`pages`, `audit`), specification-based journeys (`run`), and run lifecycle commands (`status`, `finish`, `export`, `compare`, `purge`).
 
 ## Install
 
