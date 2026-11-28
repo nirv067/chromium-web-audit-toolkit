@@ -10,16 +10,16 @@ From this source directory:
 
 ```sh
 uv sync --locked
-uv run dia-audit setup
-uv run dia-audit bridge
+uv run chromium-audit setup
+uv run chromium-audit bridge
 ```
 
 `setup` prints the extension directory and an MCP configuration. It does not print a pairing secret. The MCP server starts the bridge automatically when it runs; the extension pairs and reconnects automatically when the local bridge is available.
 
 1. In your Chromium browser, open `chrome://extensions` and enable Developer mode.
 2. Choose **Load unpacked** and select this project's `extension` directory.
-3. Start the registered MCP server or run `uv run dia-audit bridge`. The extension pairs automatically; its options page reports connection status.
-4. Run `uv run dia-audit doctor`. It must report `ready: true` before live audits.
+3. Start the registered MCP server or run `uv run chromium-audit bridge`. The extension pairs automatically; its options page reports connection status.
+4. Run `uv run chromium-audit doctor`. It must report `ready: true` before live audits.
 
 Pairing grants the locally built extension debugger access to pages you select. Load it only in the intended browser profile. Automatic pairing is limited to the extension's browser origin and the loopback bridge. The bridge secret stays in its private local state directory and the extension's local storage; it is neither printed by `setup` nor included in reports or source bundles.
 
@@ -28,41 +28,43 @@ Pairing grants the locally built extension debugger access to pages you select. 
 Install globally for Codex with:
 
 ```sh
-uv run dia-audit install --target codex
+uv run chromium-audit install --target codex
 ```
 
-This adds the MCP server to `~/.codex/config.toml` and copies the packaged skill to `~/.agents/skills/chromium-web-audit/`. The dia-audit executable and MCP registration name remain compatibility identifiers in this release. Config updates preserve unrelated settings, are atomic, and fail closed on malformed files. Reload Codex tools and skills after installation.
+This adds the `chromium-audit` MCP server to `~/.codex/config.toml` and copies the packaged skill to `~/.agents/skills/chromium-web-audit/`. The installer replaces an existing `dia-audit` registration during migration. Existing run data remains in its original state directory; pass that directory with `--state-dir` to continue an earlier run. Config updates preserve unrelated settings, are atomic, and fail closed on malformed files. Reload Codex tools and skills after installation.
 
 For manual setup, use the command and arguments printed by `setup`, or:
 
 ```sh
-codex mcp add dia-audit -- /absolute/path/to/.venv/bin/dia-audit --state-dir /absolute/path/to/state --output-dir /absolute/path/to/outputs/audits serve
+codex mcp add chromium-audit -- /absolute/path/to/.venv/bin/chromium-audit --state-dir /absolute/path/to/state --output-dir /absolute/path/to/outputs/audits serve
 ```
+
+For a manually configured prior installation, remove the old `dia-audit` MCP entry before adding `chromium-audit`.
 
 The packaged `skills/chromium-web-audit/SKILL.md` is the source of truth. For project-only use, copy it into that project's `.agents/skills/` directory. Then ask:
 
-> Use $chromium-web-audit to audit https://my-public-app.example. Inspect public pages and the account already signed into your selected browser. Capture desktop, tablet and mobile-sized layouts, run accessibility checks, and export a DIA report. Compare with the previous run if available.
+> Use $chromium-web-audit to audit https://my-public-app.example. Inspect public pages and the account already signed into your selected browser. Capture desktop, tablet and mobile-sized layouts, run accessibility checks, and export a Data → Information → Analysis (DIA) report. Compare with the previous run if available.
 
 Local MCP registration does not by itself make the toolkit available to hosted ChatGPT web. The toolkit has no remote/cloud service or separate LLM API integration.
 
 ## Use from the terminal
 
 ```sh
-uv run dia-audit doctor
-uv run dia-audit pages --url https://demo.playwright.dev/todomvc/
-uv run dia-audit audit https://demo.playwright.dev/todomvc/
-uv run dia-audit run examples/todomvc.json
-uv run dia-audit status RUN_ID
-uv run dia-audit status RUN_ID --resume
-uv run dia-audit finish RUN_ID
-uv run dia-audit export RUN_ID
-uv run dia-audit compare BEFORE_RUN_ID AFTER_RUN_ID
-uv run dia-audit purge RUN_ID
+uv run chromium-audit doctor
+uv run chromium-audit pages --url https://demo.playwright.dev/todomvc/
+uv run chromium-audit audit https://demo.playwright.dev/todomvc/
+uv run chromium-audit run examples/todomvc.json
+uv run chromium-audit status RUN_ID
+uv run chromium-audit status RUN_ID --resume
+uv run chromium-audit finish RUN_ID
+uv run chromium-audit export RUN_ID
+uv run chromium-audit compare BEFORE_RUN_ID AFTER_RUN_ID
+uv run chromium-audit purge RUN_ID
 ```
 
-Global `--state-dir` and `--output-dir` options come before the subcommand. Defaults are `work/dia-audit-state` and `outputs/audits` under your current directory. Use absolute arguments in MCP registration so all clients address the same run store.
+Global `--state-dir` and `--output-dir` options come before the subcommand. Defaults are `work/chromium-audit-state` and `outputs/audits` under your current directory. Use absolute arguments in MCP registration so all clients address the same run store.
 
-The terminal audit explores ordinary same-origin links, captures declared viewports, and runs accessibility checks. It does not use an LLM, assign invented business requirements, or perform a real-user usability study. Codex supplies visual interpretation and evidence-linked analysis through the skill.
+The terminal audit explores ordinary same-origin links, captures declared viewports, and runs accessibility checks. It does not use an LLM, assign invented business requirements, or perform a real-user usability study. An MCP-compatible AI client supplies visual interpretation and evidence-linked analysis through the skill.
 
 ## Journeys
 
@@ -81,13 +83,13 @@ Each run gets a unique directory containing:
 
 | File | Contents |
 |---|---|
-| `report.md` | Evidence, check counts, findings, recommendations and explicit limitations organized using DIA. |
+| `report.md` | Evidence, check counts, findings, recommendations and explicit limitations organized using Data → Information → Analysis (DIA). |
 | `context.json` | Versioned LLM context with claim types, confidence, source evidence, checks and missing data. |
 | `evidence.html` | Local screenshot gallery. |
 | `evidence/` | PNG captures and JSON page/accessibility/diagnostic evidence, identified by hashes. |
 | `state/runs/RUN_ID.json` | Private runtime record needed for recovery and re-export; stored outside the shareable report directory. |
 
-Inspection never returns live form values. Fill values needed for recovery stay in private runtime state; reports and exported context omit them. URLs redact known secret-bearing path segments, query parameters, and fragments. The extension does not log raw commands, and network request tracking is bounded. Page text and screenshots can still contain information visible to the signed-in user. Review evidence before sharing it externally. `dia-audit purge RUN_ID` permanently removes a completed run's private record, reports, and evidence.
+Inspection never returns live form values. Fill values needed for recovery stay in private runtime state; reports and exported context omit them. URLs redact known secret-bearing path segments, query parameters, and fragments. The extension does not log raw commands, and network request tracking is bounded. Page text and screenshots can still contain information visible to the signed-in user. Review evidence before sharing it externally. `chromium-audit purge RUN_ID` permanently removes a completed run's private record, reports, and evidence.
 
 `audit_compare` identifies **new**, **persistent**, **resolved**, and **not rechecked** findings. It only resolves a finding when the corresponding route, named state, viewport and check were executed. Manual visual findings without a corresponding executed check remain not rechecked. Matched screenshots are linked for review; no arbitrary visual score is produced.
 

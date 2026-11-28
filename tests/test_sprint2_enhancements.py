@@ -1,8 +1,8 @@
 import io
 from PIL import Image
 
-from dia_audit.models import AuditSpec, Finding
-from dia_audit.report import compare
+from chromium_audit.models import AuditSpec, Finding
+from chromium_audit.report import compare
 
 
 def start(engine, **kwargs):

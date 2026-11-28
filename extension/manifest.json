@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Dia Audit Bridge",
+  "name": "Chromium Web Audit Bridge",
   "version": "0.1.0",
-  "description": "Paired local browser bridge for evidence-led Codex audits.",
+  "description": "Paired local browser bridge for evidence-led MCP audits.",
   "permissions": [
     "debugger",
     "tabs",
@@ -13,7 +13,7 @@
     "http://127.0.0.1:9779/*"
   ],
   "action": {
-    "default_title": "Dia Audit Bridge",
+    "default_title": "Chromium Web Audit Bridge",
     "default_popup": "options.html"
   },
   "options_page": "options.html",

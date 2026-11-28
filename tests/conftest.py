@@ -2,8 +2,8 @@ import copy
 
 import pytest
 
-from dia_audit.engine import Engine
-from dia_audit.storage import AuditError, Store
+from chromium_audit.engine import Engine
+from chromium_audit.storage import AuditError, Store
 
 
 PNG = bytes.fromhex('89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c020000000b49444154789c636000020000050001a5f645400000000049454e44ae426082')

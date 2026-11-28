@@ -75,7 +75,7 @@ class Browser:
 
     def inspect(self, run):
         until = time.monotonic() + 10
-        script = files('dia_audit').joinpath('assets/inspect.js').read_text()
+        script = files('chromium_audit').joinpath('assets/inspect.js').read_text()
         while True:
             try:
                 result = self.evaluate(run, script, timeout=5)
@@ -483,7 +483,7 @@ class Browser:
         return {'clicked': True}
 
     def accessibility(self, run):
-        axe = files('dia_audit').joinpath('assets/axe.min.js').read_text()
+        axe = files('chromium_audit').joinpath('assets/axe.min.js').read_text()
         self.evaluate(run, axe, timeout=30)
         inject_frames_js = '''(() => {
           const axeSrc = AXE_SRC;

@@ -3,8 +3,8 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from dia_audit.models import Action, Assertion, AuditSpec, Finding, Journey, Limits
-from dia_audit.storage import AuditError
+from chromium_audit.models import Action, Assertion, AuditSpec, Finding, Journey, Limits
+from chromium_audit.storage import AuditError
 
 
 def start(engine, **kwargs):
@@ -179,7 +179,7 @@ def test_page_and_time_budgets(toolkit):
 
 async def test_mcp_schema_and_error_surface(toolkit):
     from fastmcp import Client
-    from dia_audit.server import create_server
+    from chromium_audit.server import create_server
     engine, _, _ = toolkit
     async with Client(create_server(engine)) as client:
         tools = await client.list_tools()
