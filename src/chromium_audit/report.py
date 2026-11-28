@@ -3,6 +3,7 @@ from __future__ import annotations
 import html
 import json
 import os
+from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
 from .storage import AuditError, atomic_json, clean_url, now
@@ -138,8 +139,216 @@ def _write_summary(base, run: dict, counts: dict[str, int]) -> None:
         lines += ['## Limits to keep in mind', '']
         lines += ['- ' + item for item in dict.fromkeys(run['limitations'])]
         lines.append('')
-    lines += ['Full details: [report.md](report.md) · [screenshots](evidence.html) · [tracker-friendly findings](findings.json) · [copy/paste issue drafts](issue-drafts.md).', '']
+    lines += ['Full details: [local report viewer](report.html) · [report.md](report.md) · [screenshots](evidence.html) · [tracker-friendly findings](findings.json) · [copy/paste issue drafts](issue-drafts.md).', '']
     (base / 'summary.md').write_text('\n'.join(lines), encoding='utf-8')
+
+
+def _local_evidence_path(value: object) -> str | None:
+    """Accept only the toolkit's generated evidence/<uuid>.(png|json) paths."""
+    path = PurePosixPath(str(value or '').replace('\\', '/'))
+    if path.is_absolute() or not path.parts or any(part in {'', '.', '..'} for part in path.parts):
+        return None
+    if len(path.parts) != 2 or path.parts[0] != 'evidence' or path.suffix not in {'.png', '.json'}:
+        return None
+    if len(path.stem) != 32 or any(char not in '0123456789abcdef' for char in path.stem):
+        return None
+    return path.as_posix()
+
+
+def _write_report_viewer(base, run: dict, counts: dict[str, int]) -> None:
+    """Write a static, accessible report page with local evidence links only."""
+    esc = lambda value: html.escape(str(value if value is not None else ''), quote=True)
+    findings = _sorted_findings(run['findings'])
+    evidence_by_id = {item['id']: item for item in run['evidence']}
+    observed = sum(item.get('verification_status') == 'observed' for item in findings)
+    review = len(findings) - observed
+    executed = counts['passed'] + counts['failed']
+
+    def evidence_markup(evidence_id: str) -> str:
+        evidence = evidence_by_id.get(evidence_id)
+        if not evidence:
+            return f'<li>{esc(evidence_id)} (evidence record unavailable)</li>'
+        path = _local_evidence_path(evidence.get('path'))
+        label = ' · '.join(filter(None, [
+            str(evidence.get('kind') or ''), clean_url(str(evidence.get('url') or '')),
+            str(evidence.get('state') or 'page'), str(evidence.get('viewport') or ''),
+        ]))
+        if path is None:
+            return f'<li>{esc(evidence_id)} · {esc(label)} (local file link unavailable)</li>'
+        href = esc(path)
+        if evidence.get('kind') == 'screenshot':
+            alt = esc(f"{evidence.get('state') or 'Page'} screenshot, {evidence.get('viewport') or 'viewport'}")
+            return (f'<li><figure class="evidence-shot"><a href="{href}"><img src="{href}" '
+                    f'loading="lazy" alt="{alt}"></a><figcaption><a href="{href}">{esc(evidence_id)} · '
+                    f'{esc(label)}</a></figcaption></figure></li>')
+        return f'<li><a href="{href}">{esc(evidence_id)} · {esc(label)}</a></li>'
+
+    finding_sections = []
+    for index, finding in enumerate(findings, 1):
+        severity = str(finding.get('severity') or 'info').lower()
+        severity_class = severity if severity in SEVERITY_ORDER else 'info'
+        status = _finding_evidence_status(finding)
+        steps = finding.get('reproduction_steps') or []
+        repro = ''.join(f'<li>{esc(step)}</li>' for step in steps) or '<li>No reproduction steps were recorded.</li>'
+        evidence = ''.join(evidence_markup(str(item)) for item in finding.get('evidence_ids', []))
+        if not evidence:
+            evidence = '<li>No evidence IDs were recorded for this finding.</li>'
+        finding_sections.append(
+            f'<article class="finding" id="finding-{index}">'
+            f'<p class="eyebrow"><span class="severity {severity_class}">{esc(severity.title())}</span> '
+            f'<span>{esc(finding.get("claim_type", "claim"))}</span> · <span>{esc(status)}</span> · '
+            f'<span>Confidence {esc(finding.get("confidence", "unknown"))}</span></p>'
+            f'<h3>{esc(finding.get("title", "Untitled finding"))}</h3>'
+            f'<p class="finding-id">Finding {esc(finding.get("id", "unknown"))}</p>'
+            f'<p>{esc(finding.get("description", ""))}</p>'
+            f'<dl class="outcome"><div><dt>Expected</dt><dd>{esc(finding.get("expected_result", "Not recorded"))}</dd></div>'
+            f'<div><dt>Observed</dt><dd>{esc(finding.get("actual_result", "Not recorded"))}</dd></div></dl>'
+            f'<h4>Suggested next step</h4><p>{esc(finding.get("recommendation", "Not recorded"))}</p>'
+            f'<h4>Reproduction</h4><ol>{repro}</ol>'
+            f'<h4>Evidence</h4><ul class="evidence-list">{evidence}</ul></article>'
+        )
+    if not finding_sections:
+        finding_sections.append('<p>No findings were recorded. This is not proof that the application has no defects.</p>')
+
+    check_rows = []
+    for check in run['checks']:
+        state = str(check.get('status', 'not_run'))
+        state_class = state if state in {'passed', 'failed', 'blocked', 'not_run'} else 'not_run'
+        check_rows.append(
+            f'<tr><th scope="row">{esc(check.get("key", "unnamed check"))}</th>'
+            f'<td><span class="state {state_class}">{esc(state.replace("_", " ").title())}</span></td>'
+            f'<td>{esc(check.get("basis", "Not recorded"))}</td>'
+            f'<td>{esc(", ".join(check.get("evidence_ids", [])))}</td></tr>'
+        )
+    if not check_rows:
+        check_rows.append('<tr><td colspan="4">No checks were recorded.</td></tr>')
+
+    limitations = list(dict.fromkeys(run.get('limitations', [])))
+    limitation_items = ''.join(f'<li>{esc(item)}</li>' for item in limitations)
+    if not limitation_items:
+        limitation_items = '<li>No run-specific limitations were recorded. Review the coverage table; unrun work is not a pass.</li>'
+    manual_items = ''.join(
+        f'<li><a href="#finding-{index}">{esc(item.get("title", "Untitled finding"))}</a> · '
+        f'Needs human review. Next: {esc(item.get("recommendation", "Review the recorded evidence and verify this finding."))}</li>'
+        for index, item in enumerate(findings, 1) if item.get('verification_status') == 'needs_review'
+    )
+    if not manual_items:
+        manual_items = '<li>No findings were marked for human review.</li>'
+
+    title = clean_url(str(run['spec']['url']))
+    check_table = ''.join(check_rows)
+    page = f'''<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Audit report · {esc(title)}</title>
+  <style>
+    :root {{ color-scheme: light dark; font: 16px/1.55 system-ui, -apple-system, sans-serif; background: #f3f6f5; color: #182923; }}
+    * {{ box-sizing: border-box; }}
+    body {{ margin: 0; }}
+    a {{ color: #075e49; }}
+    a:focus-visible, summary:focus-visible {{ outline: 3px solid #d05a00; outline-offset: 3px; }}
+    .skip {{ position: absolute; left: -9999px; top: 0; background: white; padding: .75rem; z-index: 2; }}
+    .skip:focus {{ left: .75rem; }}
+    header {{ background: #173c31; color: #fff; padding: 2rem max(1rem, calc((100% - 1100px) / 2)); }}
+    header a {{ color: #fff; }}
+    header h1 {{ margin: .2rem 0 .4rem; line-height: 1.2; overflow-wrap: anywhere; }}
+    header p {{ margin: .3rem 0; }}
+    .privacy {{ border-left: 4px solid #f5ce71; background: #fff5d9; color: #302500; padding: .75rem 1rem; margin-top: 1rem; }}
+    nav, main, footer {{ max-width: 1100px; margin: auto; padding: 1rem; }}
+    nav {{ display: flex; flex-wrap: wrap; gap: .75rem 1.2rem; border-bottom: 1px solid #b5c7bf; }}
+    main {{ display: grid; gap: 1.25rem; }}
+    section, .finding {{ background: #fff; border: 1px solid #cbd7d2; border-radius: .75rem; padding: 1.25rem; min-width: 0; }}
+    h2 {{ margin-top: 0; }} h3 {{ margin-bottom: .25rem; }} h4 {{ margin-bottom: .2rem; }}
+    .metrics {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: .75rem; }}
+    .metric {{ background: #edf4f0; border-radius: .5rem; padding: .8rem; }}
+    .metric strong {{ display: block; font-size: 1.4rem; }}
+    .metric span {{ display: block; }}
+    .finding-list {{ display: grid; gap: 1rem; }}
+    .finding {{ scroll-margin-top: 1rem; }}
+    .finding h3 {{ overflow-wrap: anywhere; }}
+    .eyebrow {{ display: flex; flex-wrap: wrap; gap: .4rem .6rem; color: #46574f; font-size: .9rem; margin: 0; }}
+    .severity, .state {{ display: inline-block; border-radius: 999px; padding: .1rem .55rem; font-weight: 650; color: #13251d; background: #dbe4df; }}
+    .critical, .failed {{ background: #ffd9d7; }} .high {{ background: #ffe2ca; }} .medium {{ background: #ffefbd; }} .low {{ background: #d9ecff; }} .info, .passed {{ background: #d8f0df; }} .blocked {{ background: #f5dafa; }} .not_run {{ background: #e5e8e6; }}
+    .finding-id {{ color: #586861; font-size: .9rem; }}
+    .outcome {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .75rem; }}
+    .outcome div {{ background: #f3f6f5; padding: .7rem; border-radius: .4rem; }}
+    dt {{ font-weight: 700; }} dd {{ margin: .15rem 0 0; overflow-wrap: anywhere; }}
+    .evidence-list {{ padding-left: 1.25rem; }} .evidence-shot {{ margin: .4rem 0 1rem; max-width: 660px; }}
+    .evidence-shot img {{ display: block; max-width: 100%; height: auto; border: 1px solid #aab9b2; border-radius: .3rem; }}
+    figcaption {{ font-size: .9rem; margin-top: .25rem; overflow-wrap: anywhere; }}
+    .table-wrap {{ overflow-x: auto; }} table {{ border-collapse: collapse; width: 100%; }} th, td {{ text-align: left; vertical-align: top; border-bottom: 1px solid #cbd7d2; padding: .55rem; }}
+    th[scope="row"] {{ min-width: 180px; overflow-wrap: anywhere; }}
+    .muted {{ color: #52635b; }} footer {{ font-size: .9rem; }}
+    @media (prefers-color-scheme: dark) {{
+      :root {{ background: #111a16; color: #e7eee9; }}
+      a {{ color: #9bd5bd; }} header {{ background: #0b2119; }}
+      section, .finding {{ background: #1b2822; border-color: #40534a; }}
+      .metric, .outcome div {{ background: #26372e; }}
+      .eyebrow, .finding-id, .muted {{ color: #bdc9c2; }}
+      th, td {{ border-color: #40534a; }} .privacy {{ background: #423819; color: #fff4cc; }}
+      .severity, .state {{ color: #15221b; }}
+    }}
+    @media print {{ nav, .skip {{ display: none; }} header {{ background: white; color: black; padding: 1rem 0; border-bottom: 2px solid black; }} header a {{ color: black; }} main, footer {{ max-width: none; padding: .5rem 0; }} section, .finding {{ break-inside: avoid; }} }}
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to report</a>
+  <header>
+    <p>Chromium Web Audit · {esc(run.get('status', 'unknown').replace('_', ' ').title())}</p>
+    <h1>Audit report</h1>
+    <p><strong>Target:</strong> {esc(title)}</p>
+    <p><strong>Run:</strong> {esc(run.get('id', 'unknown'))} · <strong>Created:</strong> {esc(run.get('created_at', 'unknown'))}</p>
+    <p class="privacy"><strong>Review before sharing.</strong> Findings, page text, and screenshots may show signed-in or private app content. This viewer stays local and loads only evidence files beside this report.</p>
+  </header>
+  <nav aria-label="Report sections">
+    <a href="#overview">Overview</a><a href="#findings">Findings</a><a href="#coverage">Checks and coverage</a><a href="#manual-review">Human review</a><a href="#limitations">Limitations</a>
+  </nav>
+  <main id="main">
+    <section id="overview" aria-labelledby="overview-title">
+      <h2 id="overview-title">At a glance</h2>
+      <div class="metrics">
+        <div class="metric"><strong>{len(run['visited'])}</strong><span>Pages visited</span></div>
+        <div class="metric"><strong>{len(run['evidence'])}</strong><span>Evidence files</span></div>
+        <div class="metric"><strong>{executed}</strong><span>Checks executed</span></div>
+        <div class="metric"><strong>{counts['passed']}</strong><span>Passed</span></div>
+        <div class="metric"><strong>{counts['failed']}</strong><span>Failed</span></div>
+        <div class="metric"><strong>{counts['blocked']}</strong><span>Blocked</span></div>
+        <div class="metric"><strong>{counts['not_run']}</strong><span>Not run</span></div>
+        <div class="metric"><strong>{len(findings)}</strong><span>Findings · {observed} observed, {review} need human review</span></div>
+      </div>
+      <p class="muted">Finding order uses recorded severity. It does not estimate business impact or prove the app has no other defects.</p>
+    </section>
+    <section id="findings" aria-labelledby="findings-title">
+      <h2 id="findings-title">Prioritized findings</h2>
+      <div class="finding-list">{''.join(finding_sections)}</div>
+    </section>
+    <section id="coverage" aria-labelledby="coverage-title">
+      <h2 id="coverage-title">Checks and coverage</h2>
+      <p>Blocked and unrun checks are incomplete work, not passes.</p>
+      <div class="table-wrap"><table><thead><tr><th scope="col">Check</th><th scope="col">Status</th><th scope="col">Basis</th><th scope="col">Evidence IDs</th></tr></thead><tbody>{check_table}</tbody></table></div>
+    </section>
+    <section id="manual-review" aria-labelledby="manual-title">
+      <h2 id="manual-title">Human review</h2>
+      <p>These entries are drawn from findings marked for review in this run.</p>
+      <ul>{manual_items}</ul>
+    </section>
+    <section id="limitations" aria-labelledby="limitations-title">
+      <h2 id="limitations-title">Limitations recorded for this run</h2>
+      <ul>{limitation_items}</ul>
+    </section>
+    <section aria-labelledby="other-exports-title">
+      <h2 id="other-exports-title">Other local exports</h2>
+      <ul><li><a href="report.md">Detailed Markdown report</a></li><li><a href="summary.md">Short summary</a></li><li><a href="findings.json">Tracker-friendly findings JSON</a></li><li><a href="issue-drafts.md">Copy/paste issue drafts</a></li><li><a href="context.json">Machine-readable context</a></li><li><a href="evidence.html">Screenshot gallery</a></li></ul>
+    </section>
+  </main>
+  <footer><p>Offline report generated by Chromium Web Audit Toolkit. Only local files are referenced.</p></footer>
+</body>
+</html>
+'''
+    (base / 'report.html').write_text(page, encoding='utf-8')
 
 
 def coverage_key(evidence: dict, check: str) -> str:
@@ -227,6 +436,7 @@ def export(store, run):
     if run.get('cleanup_errors'):
         lines += ['', '### Cleanup issues', '', '```json', json.dumps(run['cleanup_errors'], indent=2), '```']
     lines += ['', 'Audience summary: [summary.md](summary.md).',
+              'Interactive local report: [report.html](report.html).',
               'Tracker-friendly findings: [findings.json](findings.json).',
               'Copy/paste issue drafts: [issue-drafts.md](issue-drafts.md).',
               'Machine-readable context: [context.json](context.json).', '']
@@ -235,16 +445,23 @@ def export(store, run):
     atomic_json(base / 'findings.json', shareable)
     _write_summary(base, run, counts)
     _write_issue_drafts(base, run)
-    # A simple evidence viewer, not an application dashboard.
+    _write_report_viewer(base, run, counts)
+    # Keep the screenshot-only gallery path for existing integrations.
     cards = []
     for e in run['evidence']:
         if e['kind'] == 'screenshot':
-            cards.append(f"<figure><figcaption>{html.escape(e['state'])} · {html.escape(str(e['viewport']))} · {html.escape(e['url'])}</figcaption><a href='{e['path']}'><img src='{e['path']}' loading='lazy' alt='{html.escape(e['state'], quote=True)}'></a></figure>")
+            path = _local_evidence_path(e.get('path'))
+            if path is None:
+                continue
+            href = html.escape(path, quote=True)
+            caption = html.escape(f"{e.get('state', 'page')} · {e.get('viewport')} · {clean_url(str(e.get('url') or ''))}", quote=True)
+            alt = html.escape(f"{e.get('state', 'Page')} screenshot", quote=True)
+            cards.append(f'<figure><figcaption>{caption}</figcaption><a href="{href}"><img src="{href}" loading="lazy" alt="{alt}"></a></figure>')
     (base / 'evidence.html').write_text("<!doctype html><html lang='en'><meta charset='utf-8'><title>Chromium audit evidence</title><style>body{font:16px system-ui;margin:32px;background:#f5f7f6;color:#203b30}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:24px}figure{margin:0;background:white;padding:16px}img{max-width:100%}figcaption{overflow-wrap:anywhere;margin-bottom:12px}</style><h1>Audit screenshots</h1><p>Viewport emulation; compare identical states and dimensions.</p><main>" + ''.join(cards) + '</main></html>', encoding='utf-8')
     return {k: str(base / v) for k, v in [
         ('report', 'report.md'), ('summary', 'summary.md'), ('findings', 'findings.json'),
         ('issue_drafts', 'issue-drafts.md'),
-        ('context', 'context.json'), ('evidence_viewer', 'evidence.html'),
+        ('report_viewer', 'report.html'), ('context', 'context.json'), ('evidence_viewer', 'evidence.html'),
     ]}
 
 
