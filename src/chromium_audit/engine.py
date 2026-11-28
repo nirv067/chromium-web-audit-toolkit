@@ -3,7 +3,6 @@ from __future__ import annotations
 import fcntl
 import json
 import re
-from pathlib import Path
 import platform
 import threading
 import time
@@ -105,7 +104,7 @@ class Engine:
         if not health.get('extension_connected'):
             raise AuditError(
                 'extension_disconnected',
-                'The local bridge is responding, but the Dia extension has not polled recently. Check the Dia Audit Bridge options page and retry connection.'
+                'The local bridge is responding, but the Chromium extension has not polled recently. Check the Chromium Web Audit Bridge options page and retry connection.'
             )
         return health
 
@@ -130,15 +129,9 @@ class Engine:
                    'evidence': [], 'findings': [], 'checks': [], 'events': [], 'limitations': [],
                    'coverage': [], 'cursors': {}, 'cleanup_errors': [],
                    'environment': {'toolkit_version': __version__, 'platform': platform.platform(),
-                                   'configured_browser': 'Dia', 'bridge_identity': health.get('identity', {}),
-                                   'model': None, 'browser_version': None, 'viewport_mode': 'desktop browser viewport emulation'}}
-            try:
-                import plistlib
-                info = Path('/Applications/Dia.app/Contents/Info.plist')
-                if info.exists():
-                    run['environment']['browser_version'] = plistlib.loads(info.read_bytes()).get('CFBundleShortVersionString')
-            except (OSError, ValueError):
-                pass
+                                   'configured_browser': 'Chromium-based browser', 'bridge_identity': health.get('identity', {}),
+                                   'browser_user_agent': health.get('identity', {}).get('user_agent'),
+                                   'model': None, 'viewport_mode': 'desktop browser viewport emulation'}}
             for journey in spec.journeys:
                 run['cursors'][journey.id] = {'steps': 0, 'cleanup': 0, 'touched': False}
                 for a in journey.assertions:

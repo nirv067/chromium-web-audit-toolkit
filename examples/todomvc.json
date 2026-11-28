@@ -38,7 +38,7 @@
         {
           "action": "fill",
           "target": ".new-todo",
-          "value": "Dia audit disposable acceptance item"
+          "value": "Chromium audit disposable acceptance item"
         },
         {
           "action": "press_key",
@@ -47,13 +47,13 @@
         },
         {
           "action": "double_click",
-          "target": "css=.todo-list li >> has-text=Dia audit disposable acceptance item >> css=label",
+          "target": "css=.todo-list li >> has-text=Chromium audit disposable acceptance item >> css=label",
           "value": ""
         },
         {
           "action": "fill",
           "target": ".todo-list li.editing .edit",
-          "value": "Dia audit edited disposable acceptance item"
+          "value": "Chromium audit edited disposable acceptance item"
         },
         {
           "action": "press_key",
@@ -62,7 +62,7 @@
         },
         {
           "action": "click",
-          "target": "css=.todo-list li >> has-text=Dia audit edited disposable acceptance item >> css=.toggle",
+          "target": "css=.todo-list li >> has-text=Chromium audit edited disposable acceptance item >> css=.toggle",
           "value": ""
         },
         {
@@ -75,7 +75,7 @@
         {
           "id": "edited-item-visible",
           "kind": "text_present",
-          "expected": "Dia audit edited disposable acceptance item"
+          "expected": "Chromium audit edited disposable acceptance item"
         },
         {
           "id": "completed-filter",
@@ -91,12 +91,12 @@
         },
         {
           "action": "hover",
-          "target": "css=.todo-list li >> has-text=Dia audit edited disposable acceptance item",
+          "target": "css=.todo-list li >> has-text=Chromium audit edited disposable acceptance item",
           "value": ""
         },
         {
           "action": "click",
-          "target": "css=.todo-list li >> has-text=Dia audit edited disposable acceptance item >> css=.destroy",
+          "target": "css=.todo-list li >> has-text=Chromium audit edited disposable acceptance item >> css=.destroy",
           "value": ""
         }
       ]

@@ -1,5 +1,5 @@
-from dia_audit.browser import Browser
-from dia_audit.storage import AuditError, origin
+from chromium_audit.browser import Browser
+from chromium_audit.storage import AuditError, origin
 import pytest
 
 

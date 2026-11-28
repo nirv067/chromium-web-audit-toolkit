@@ -1,4 +1,4 @@
-from dia_audit.models import AuditSpec
+from chromium_audit.models import AuditSpec
 
 
 def start(engine, **kwargs):

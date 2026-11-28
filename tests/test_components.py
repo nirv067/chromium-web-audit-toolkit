@@ -1,8 +1,8 @@
 import pytest
 
-from dia_audit.browser import Browser
-from dia_audit.models import Action
-from dia_audit.storage import AuditError
+from chromium_audit.browser import Browser
+from chromium_audit.models import Action
+from chromium_audit.storage import AuditError
 
 
 class FakeBridge:
@@ -169,7 +169,7 @@ def test_shadow_dom_query_script_generation():
 
 
 def test_audit_spec_rejects_extra_fields():
-    from dia_audit.models import AuditSpec
+    from chromium_audit.models import AuditSpec
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError):

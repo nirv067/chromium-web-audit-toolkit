@@ -1,7 +1,7 @@
 // Adapted from dia-mcp; MIT attribution and pinned revision in ../vendor/.
-// Dia Live Bridge — command channel.
+// Chromium Web Audit Bridge — command channel.
 // The extension long-polls the local bridge for commands and executes them against a
-// live Dia tab through chrome.debugger (CDP 1.3). No launch flag, no restart.
+// live browser tab through chrome.debugger (CDP 1.3). No launch flag, no restart.
 //
 // Commands: status, list_tabs, attach, detach, eval, cdp, navigate, snapshot,
 //           click, click_text, fill, network, body, console, shot
@@ -9,31 +9,31 @@
 const BRIDGE = 'http://127.0.0.1:9779';
 let pairing = {};
 async function loadPairing() { pairing = await chrome.storage.local.get(['token', 'clientId']); if (!pairing.clientId) { pairing.clientId = crypto.randomUUID(); await chrome.storage.local.set({clientId: pairing.clientId}); } }
-function authHeaders() { return {'Authorization': 'Bearer ' + (pairing.token || ''), 'X-Dia-Client': pairing.clientId || '', 'X-Dia-Extension': chrome.runtime.id}; }
+function authHeaders() { return {'Authorization': 'Bearer ' + (pairing.token || ''), 'X-Audit-Client': pairing.clientId || '', 'X-Audit-Extension': chrome.runtime.id}; }
 let pairingPromise = null;
 async function pairAutomatically() {
   if (pairingPromise) return pairingPromise;
   pairingPromise = (async () => {
     try {
       const response = await fetch(`${BRIDGE}/pair/${chrome.runtime.id}`, {
-        cache: 'no-store', credentials: 'omit', headers: {'X-Dia-Extension': chrome.runtime.id},
+        cache: 'no-store', credentials: 'omit', headers: {'X-Audit-Extension': chrome.runtime.id},
         signal: AbortSignal.timeout(5000),
       });
       if (!response.ok) {
-        console.warn('[Dia Bridge] Automatic pairing returned HTTP', response.status);
+        console.warn('[Chromium Audit Bridge] Automatic pairing returned HTTP', response.status);
         return false;
       }
       const result = await response.json();
       if (typeof result.token !== 'string' || result.token.length < 32) {
-        console.warn('[Dia Bridge] Automatic pairing response did not contain a valid token.');
+        console.warn('[Chromium Audit Bridge] Automatic pairing response did not contain a valid token.');
         return false;
       }
       await chrome.storage.local.set({token: result.token});
       pairing.token = result.token;
-      console.info('[Dia Bridge] Paired automatically with the local toolkit.');
+      console.info('[Chromium Audit Bridge] Paired automatically with the local toolkit.');
       return true;
     } catch (error) {
-      console.warn('[Dia Bridge] Automatic pairing failed:', error?.name || 'Error', error?.message || 'Unknown error');
+      console.warn('[Chromium Audit Bridge] Automatic pairing failed:', error?.name || 'Error', error?.message || 'Unknown error');
       return false;
     }
   })();
@@ -373,7 +373,7 @@ let backoffMs = 500;
 async function pollLoop() {
   if (polling) return;
   polling = true;
-  console.log('[Dia Bridge] pollLoop started');
+  console.log('[Chromium Audit Bridge] pollLoop started');
   try {
     for (;;) {
       let cmd = null;
@@ -381,14 +381,14 @@ async function pollLoop() {
         await loadPairing();
         if (!pairing.token) {
           if (!await pairAutomatically()) {
-            console.info('[Dia Bridge] Waiting for the local toolkit to start.');
+            console.info('[Chromium Audit Bridge] Waiting for the local toolkit to start.');
             await new Promise(r => setTimeout(r, 2000));
             continue;
           }
         }
-        console.log('[Dia Bridge] Polling /cmd with client ID:', pairing.clientId);
+        console.log('[Chromium Audit Bridge] Polling /cmd with client ID:', pairing.clientId);
         const res = await fetch(BRIDGE + '/cmd', { cache: 'no-store', headers: authHeaders(), signal: AbortSignal.timeout(25000) });
-        console.log('[Dia Bridge] /cmd response status:', res.status);
+        console.log('[Chromium Audit Bridge] /cmd response status:', res.status);
         if (res.status === 401) {
           if (await pairAutomatically()) {
             backoffMs = 500;
@@ -407,18 +407,18 @@ async function pollLoop() {
         }
       } catch (e) {
         backoffMs = Math.min(Math.round(backoffMs * 1.5), 10000);
-        console.warn(`[Dia Bridge] Poll network error (${backoffMs}ms backoff):`, e);
+        console.warn(`[Chromium Audit Bridge] Poll network error (${backoffMs}ms backoff):`, e);
         await new Promise((r) => setTimeout(r, backoffMs));
         continue;
       }
       if (!cmd || !cmd.id) continue;
-      console.log('[Dia Bridge] Executing command:', cmd.type);
+      console.log('[Chromium Audit Bridge] Executing command:', cmd.type);
       let out;
       try {
         out = { id: cmd.id, ok: true, result: await run(cmd) };
-        console.log('[Dia Bridge] Command success:', cmd.type);
+        console.log('[Chromium Audit Bridge] Command success:', cmd.type);
       } catch (e) {
-        console.error('[Dia Bridge] Command error:', cmd.type, e && e.name ? e.name : 'Error');
+        console.error('[Chromium Audit Bridge] Command error:', cmd.type, e && e.name ? e.name : 'Error');
         out = { id: cmd.id, ok: false, error: String(e && e.message ? e.message : e) };
       }
       try {
@@ -455,7 +455,7 @@ function wake() {
 
 // MV3 suspends the worker after a short idle period; these events bring it back.
 // 0.5 minutes is below Chromium's floor, so create() throws and nothing ever wakes the
-// worker once Dia suspends it. One minute is the minimum that actually fires.
+// worker when the browser suspends it. One minute is the minimum that actually fires.
 chrome.alarms.create('keepalive', { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'keepalive') wake(); });
 if (chrome.action && chrome.action.onClicked) chrome.action.onClicked.addListener(() => wake());

@@ -5,7 +5,7 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-from dia_audit.bridge import Bus, make_server
+from chromium_audit.bridge import Bus, make_server
 
 
 def test_expired_queued_command_never_executes():
@@ -44,7 +44,7 @@ def test_authenticated_bridge_rejects_unpaired_and_web_origins():
             urlopen(Request(url, headers={'Host': '127.0.0.1:0', 'Authorization': 'Bearer test-token', 'Origin': 'https://evil.test'}))
         assert e.value.code == 403
         with urlopen(Request(url, headers={'Host': '127.0.0.1:0', 'Authorization': 'Bearer test-token'})) as r:
-            assert json.load(r)['service'] == 'dia-audit'
+            assert json.load(r)['service'] == 'chromium-audit'
     finally:
         server.shutdown()
         server.server_close()
@@ -63,18 +63,18 @@ def test_pairing_preflight_and_extension_header_work_without_origin_on_get():
             'Host': host,
             'Origin': origin,
             'Access-Control-Request-Method': 'GET',
-            'Access-Control-Request-Headers': 'x-dia-extension',
+            'Access-Control-Request-Headers': 'x-audit-extension',
         })
         with urlopen(preflight) as response:
             assert response.status == 204
             assert response.headers['Access-Control-Allow-Origin'] == origin
-            assert 'x-dia-extension' in response.headers['Access-Control-Allow-Headers'].lower()
+            assert 'x-audit-extension' in response.headers['Access-Control-Allow-Headers'].lower()
 
         with pytest.raises(HTTPError) as e:
             urlopen(Request(url, headers={'Host': host}))
         assert e.value.code == 403
 
-        request = Request(url, headers={'Host': host, 'X-Dia-Extension': extension_id})
+        request = Request(url, headers={'Host': host, 'X-Audit-Extension': extension_id})
         with urlopen(request) as response:
             assert response.headers['Access-Control-Allow-Origin'] == origin
             assert json.load(response)['token'] == 'test-token'

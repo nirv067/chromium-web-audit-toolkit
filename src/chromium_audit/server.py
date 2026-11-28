@@ -73,7 +73,7 @@ def create_server(engine) -> FastMCP:
 
     @mcp.tool(annotations={'destructiveHint': False})
     def audit_export(run_id: str) -> dict:
-        """Validate evidence integrity and export a DIA Markdown report, LLM JSON and local screenshot viewer. Can export partial or completed runs without declaring unfinished work passed."""
+        """Validate evidence integrity and export a Markdown audit report, LLM JSON and local screenshot viewer. Can export partial or completed runs without declaring unfinished work passed."""
         return invoke(engine.export, run_id)
 
     @mcp.tool(annotations={'destructiveHint': True, 'idempotentHint': False})

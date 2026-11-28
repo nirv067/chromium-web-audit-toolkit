@@ -5,7 +5,7 @@ description: Audit public web apps in a selected Chromium-based browser, includi
 
 # Chromium browser web app audits
 
-Use the registered local audit MCP server (currently named dia-audit for compatibility). It owns the local bridge; no personal browser-runtime paths or remote-debugging flags are required. If tools are missing or the extension is disconnected, follow the Pre-flight & Connection Protocol.
+Use the registered `chromium-audit` MCP server. It owns the local bridge; no personal browser-runtime paths or remote-debugging flags are required. If tools are missing or the extension is disconnected, follow the Pre-flight & Connection Protocol.
 
 ## Pre-flight & Connection Protocol
 
@@ -14,8 +14,8 @@ Use the registered local audit MCP server (currently named dia-audit for compati
    - Pairing and token refresh are automatic through the extension origin on the local loopback bridge. Do not ask the user to copy or paste a token.
    - If the extension is missing, tell the user to open the browser extensions page at `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select the extension directory from the error details.
    - For `extension_disconnected`, the bridge is reachable but has not heard a recent extension poll. Check the browser bridge options page and use **Retry connection**; do not recommend reinstalling unless the extension is actually absent or disabled.
-   - If the bridge is unavailable, start the registered MCP server or `dia-audit bridge`; the extension retries automatically. Check the browser bridge options page status before deciding the next recovery step.
-   - **Intermittent bridge recovery**: A `Failed to fetch` from `/cmd` means the extension could not reach the local bridge for that poll. If logs show `/cmd` returning `204` before or after the error, the extension is installed and the bridge responded; treat this as a transient bridge interruption, not a missing extension. Do not ask the user to reinstall or reload the extension in this state. Check the browser bridge options page: use its **Retry connection** control if needed, and if the toolkit is unavailable start the registered MCP server or `dia-audit bridge`; allow the extension to reconnect automatically. Then re-check with `audit_pages(target_url=...)` before starting a fresh run. For a `detach` command error, inspect `audit_status` first; call `audit_finish` for an active run and report any cleanup error. Never replay a timed-out or uncertain browser action.
+   - If the bridge is unavailable, start the registered MCP server or `chromium-audit bridge`; the extension retries automatically. Check the browser bridge options page status before deciding the next recovery step.
+   - **Intermittent bridge recovery**: A `Failed to fetch` from `/cmd` means the extension could not reach the local bridge for that poll. If logs show `/cmd` returning `204` before or after the error, the extension is installed and the bridge responded; treat this as a transient bridge interruption, not a missing extension. Do not ask the user to reinstall or reload the extension in this state. Check the browser bridge options page: use its **Retry connection** control if needed, and if the toolkit is unavailable start the registered MCP server or `chromium-audit bridge`; allow the extension to reconnect automatically. Then re-check with `audit_pages(target_url=...)` before starting a fresh run. For a `detach` command error, inspect `audit_status` first; call `audit_finish` for an active run and report any cleanup error. Never replay a timed-out or uncertain browser action.
 2. The extension is standard Chromium Manifest V3 and uses the same automatic loopback pairing in Google Chrome, Brave, Arc, or Edge.
 
 ## Run workflow

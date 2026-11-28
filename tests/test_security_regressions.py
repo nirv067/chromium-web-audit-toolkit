@@ -5,9 +5,9 @@ import pytest
 from PIL import Image
 from pydantic import ValidationError
 
-from dia_audit.browser import cumulative_layout_shift
-from dia_audit.models import Action, AuditSpec, Journey
-from dia_audit.storage import AuditError, clean_url, ensure_network_target, sha256
+from chromium_audit.browser import cumulative_layout_shift
+from chromium_audit.models import Action, AuditSpec, Journey
+from chromium_audit.storage import AuditError, clean_url, ensure_network_target, sha256
 
 
 def test_private_hosts_need_explicit_opt_in():
@@ -25,7 +25,7 @@ def test_clean_url_redacts_path_tokens_and_query_values():
 
 
 def test_inspector_never_reads_input_values():
-    script = (Path(__file__).parents[1] / 'src/dia_audit/assets/inspect.js').read_text()
+    script = (Path(__file__).parents[1] / 'src/chromium_audit/assets/inspect.js').read_text()
     assert 'e.value' not in script
     assert 'item.valuenow' not in script
 
@@ -103,7 +103,7 @@ def test_cwv_ttfb_and_cls_logic():
         {'startTime': 6000, 'value': 0.3, 'hadRecentInput': False},
         {'startTime': 6500, 'value': 0.9, 'hadRecentInput': True},
     ]) == 0.7
-    script = (Path(__file__).parents[1] / 'src/dia_audit/browser.py').read_text()
+    script = (Path(__file__).parents[1] / 'src/chromium_audit/browser.py').read_text()
     assert 'nav.responseStart - nav.startTime' in script
 
 
@@ -151,27 +151,27 @@ def test_network_record_cap_and_command_log_redaction():
 
 
 def test_installer_preserves_valid_toml_and_fails_closed_on_malformed_config(tmp_path):
-    from dia_audit.install import update_codex_toml
+    from chromium_audit.install import update_codex_toml
 
     path = tmp_path / 'config.toml'
     path.write_text('[features]\nsearch = true\n')
-    update_codex_toml(path, '[mcp_servers.dia-audit]\ncommand = "dia-audit"\nargs = ["serve"]\n')
+    update_codex_toml(path, '[mcp_servers.chromium-audit]\ncommand = "chromium-audit"\nargs = ["serve"]\n')
     updated = path.read_text()
     assert '[features]\nsearch = true' in updated
-    assert 'mcp_servers.dia-audit' in updated
+    assert 'mcp_servers.chromium-audit' in updated
     before = '[mcp_servers\ninvalid'
     path.write_text(before)
     with pytest.raises(Exception):
-        update_codex_toml(path, '[mcp_servers.dia-audit]\ncommand = "x"\n')
+        update_codex_toml(path, '[mcp_servers.chromium-audit]\ncommand = "x"\n')
     assert path.read_text() == before
 
 
 def test_json_installer_fails_closed_and_preserves_other_keys(tmp_path):
-    from dia_audit.install import update_json_file
+    from chromium_audit.install import update_json_file
 
     path = tmp_path / 'client.json'
     path.write_text('{"other": {"keep": true}}')
-    update_json_file(path, lambda data: {**data, 'mcpServers': {'dia-audit': {'command': 'x'}}})
+    update_json_file(path, lambda data: {**data, 'mcpServers': {'chromium-audit': {'command': 'x'}}})
     assert json.loads(path.read_text())['other']['keep'] is True
     path.write_text('{invalid')
     with pytest.raises(json.JSONDecodeError):
@@ -181,7 +181,7 @@ def test_json_installer_fails_closed_and_preserves_other_keys(tmp_path):
 
 def test_codex_installer_is_global_idempotent_and_copies_canonical_skill(tmp_path, monkeypatch):
     import tomllib
-    from dia_audit.install import install_codex
+    from chromium_audit.install import install_codex
 
     monkeypatch.setattr(Path, 'home', lambda: tmp_path)
     project = Path(__file__).parents[1]
@@ -194,8 +194,8 @@ def test_codex_installer_is_global_idempotent_and_copies_canonical_skill(tmp_pat
     second = config.read_text()
     parsed = tomllib.loads(second)
     assert parsed['features']['search'] is True
-    assert parsed['mcp_servers']['dia-audit']['args'][-1] == 'serve'
-    assert second.count('[mcp_servers.dia-audit]') == 1
+    assert parsed['mcp_servers']['chromium-audit']['args'][-1] == 'serve'
+    assert second.count('[mcp_servers.chromium-audit]') == 1
     assert first == second
     installed = tmp_path / '.agents/skills/chromium-web-audit/SKILL.md'
     assert installed.read_text() == (project / 'skills/chromium-web-audit/SKILL.md').read_text()

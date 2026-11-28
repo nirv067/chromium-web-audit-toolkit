@@ -10,8 +10,12 @@ from pathlib import Path
 from typing import Any, Dict
 
 
-def get_dia_audit_command(project_dir: Path, state_dir: Path, output_dir: Path) -> dict[str, Any]:
-    venv_bin = project_dir / '.venv' / 'bin' / 'dia-audit'
+MCP_SERVER_NAME = "chromium-audit"
+LEGACY_MCP_SERVER_NAME = "dia-audit"  # Remove this migration alias after the next major release.
+
+
+def get_chromium_audit_command(project_dir: Path, state_dir: Path, output_dir: Path) -> dict[str, Any]:
+    venv_bin = project_dir / '.venv' / 'bin' / 'chromium-audit'
     args = [
         '--state-dir',
         str(state_dir.resolve()),
@@ -26,7 +30,7 @@ def get_dia_audit_command(project_dir: Path, state_dir: Path, output_dir: Path) 
         }
     return {
         'command': 'uv',
-        'args': ['--directory', str(project_dir.resolve()), 'run', 'dia-audit'] + args,
+        'args': ['--directory', str(project_dir.resolve()), 'run', 'chromium-audit'] + args,
     }
 
 
@@ -75,7 +79,8 @@ def update_codex_toml(file_path: Path, section: str) -> None:
     existing = file_path.read_text(encoding='utf-8') if file_path.exists() else ''
     tomllib.loads(existing)
     lines = existing.splitlines()
-    header = re.compile(r'^\s*\[\s*mcp_servers\s*\.\s*(?:"dia-audit"|dia-audit)\s*\]\s*(?:#.*)?$')
+    names = "|".join(re.escape(name) for name in (MCP_SERVER_NAME, LEGACY_MCP_SERVER_NAME))
+    header = re.compile(r'^\s*\[\s*mcp_servers\s*\.\s*(?:"(?:' + names + r')"|(?:' + names + r'))\s*\]\s*(?:#.*)?$')
     starts = [i for i, line in enumerate(lines) if header.match(line)]
     for start in reversed(starts):
         end = start + 1
@@ -95,10 +100,11 @@ def install_antigravity(project_dir: Path, state_dir: Path, output_dir: Path) ->
     skills_dir = config_dir / 'skills' / 'chromium-web-audit'
     
     # 1. Update MCP config
-    cmd_info = get_dia_audit_command(project_dir, state_dir, output_dir)
+    cmd_info = get_chromium_audit_command(project_dir, state_dir, output_dir)
     def update_mcp(data):
         servers = data.setdefault('mcpServers', {})
-        servers['dia-audit'] = cmd_info
+        servers.pop(LEGACY_MCP_SERVER_NAME, None)
+        servers[MCP_SERVER_NAME] = cmd_info
         return data
 
     mcp_updated = update_json_file(mcp_file, update_mcp)
@@ -123,11 +129,12 @@ def install_antigravity(project_dir: Path, state_dir: Path, output_dir: Path) ->
 def install_claude(project_dir: Path, state_dir: Path, output_dir: Path) -> dict[str, Any]:
     home = Path.home()
     claude_desktop_file = home / 'Library' / 'Application Support' / 'Claude' / 'claude_desktop_config.json'
-    cmd_info = get_dia_audit_command(project_dir, state_dir, output_dir)
+    cmd_info = get_chromium_audit_command(project_dir, state_dir, output_dir)
 
     def update_mcp(data):
         servers = data.setdefault('mcpServers', {})
-        servers['dia-audit'] = cmd_info
+        servers.pop(LEGACY_MCP_SERVER_NAME, None)
+        servers[MCP_SERVER_NAME] = cmd_info
         return data
 
     updated = update_json_file(claude_desktop_file, update_mcp)
@@ -142,11 +149,12 @@ def install_claude(project_dir: Path, state_dir: Path, output_dir: Path) -> dict
 def install_cursor(project_dir: Path, state_dir: Path, output_dir: Path) -> dict[str, Any]:
     home = Path.home()
     cursor_mcp = home / '.cursor' / 'mcp.json'
-    cmd_info = get_dia_audit_command(project_dir, state_dir, output_dir)
+    cmd_info = get_chromium_audit_command(project_dir, state_dir, output_dir)
 
     def update_mcp(data):
         servers = data.setdefault('mcpServers', {})
-        servers['dia-audit'] = cmd_info
+        servers.pop(LEGACY_MCP_SERVER_NAME, None)
+        servers[MCP_SERVER_NAME] = cmd_info
         return data
 
     updated = update_json_file(cursor_mcp, update_mcp)
@@ -173,11 +181,12 @@ def install_cursor(project_dir: Path, state_dir: Path, output_dir: Path) -> dict
 def install_windsurf(project_dir: Path, state_dir: Path, output_dir: Path) -> dict[str, Any]:
     home = Path.home()
     windsurf_mcp = home / '.codeium' / 'windsurf' / 'mcp_config.json'
-    cmd_info = get_dia_audit_command(project_dir, state_dir, output_dir)
+    cmd_info = get_chromium_audit_command(project_dir, state_dir, output_dir)
 
     def update_mcp(data):
         servers = data.setdefault('mcpServers', {})
-        servers['dia-audit'] = cmd_info
+        servers.pop(LEGACY_MCP_SERVER_NAME, None)
+        servers[MCP_SERVER_NAME] = cmd_info
         return data
 
     updated = update_json_file(windsurf_mcp, update_mcp)
@@ -195,10 +204,10 @@ def install_codex(project_dir: Path, state_dir: Path, output_dir: Path) -> dict[
     if not skill_src.is_file():
         raise FileNotFoundError(f'Packaged chromium-web-audit skill not found: {skill_src}')
     config_file = home / '.codex' / 'config.toml'
-    command = get_dia_audit_command(project_dir, state_dir, output_dir)
+    command = get_chromium_audit_command(project_dir, state_dir, output_dir)
     args = ', '.join(json.dumps(arg) for arg in command['args'])
     section = (
-        '[mcp_servers.dia-audit]\n'
+        '[mcp_servers.chromium-audit]\n'
         f'command = {json.dumps(command["command"])}\n'
         f'args = [{args}]\n'
         'startup_timeout_sec = 30\n'

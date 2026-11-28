@@ -115,7 +115,7 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
             except ValueError:
                 return None
             origin = f'chrome-extension://{match.group(1)}'
-            if not hmac.compare_digest(self.headers.get('X-Dia-Extension', ''), match.group(1)):
+            if not hmac.compare_digest(self.headers.get('X-Audit-Extension', ''), match.group(1)):
                 return None
             request_origin = self.headers.get('Origin', '')
             return origin if not request_origin or hmac.compare_digest(request_origin, origin) else None
@@ -134,7 +134,7 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
                                  self.headers.get('Access-Control-Request-Headers', '').split(',')}
             if (not hmac.compare_digest(self.headers.get('Origin', ''), origin) or
                     self.headers.get('Access-Control-Request-Method', '').upper() != 'GET' or
-                    'x-dia-extension' not in requested_headers):
+                    'x-audit-extension' not in requested_headers):
                 return None
             return origin
 
@@ -145,7 +145,7 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
             self.send_response(204)
             self.send_header('Access-Control-Allow-Origin', origin)
             self.send_header('Access-Control-Allow-Methods', 'GET, OPTIONS')
-            self.send_header('Access-Control-Allow-Headers', 'X-Dia-Extension')
+            self.send_header('Access-Control-Allow-Headers', 'X-Audit-Extension')
             self.send_header('Access-Control-Max-Age', '600')
             self.send_header('Vary', 'Origin, Access-Control-Request-Headers')
             if self.headers.get('Access-Control-Request-Private-Network') == 'true':
@@ -163,16 +163,16 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
                 return
             if self.path == '/health':
                 age = time.monotonic() - bus.last_poll if bus.last_poll else None
-                return self.reply(200, {'ok': True, 'service': 'dia-audit', 'protocol': 1,
+                return self.reply(200, {'ok': True, 'service': 'chromium-audit', 'protocol': 1,
                                         'extension_connected': age is not None and age < 45,
                                         'last_poll_seconds_ago': age, 'identity': bus.identity})
             if self.path == '/cmd':
-                client = self.headers.get('X-Dia-Client', '')
+                client = self.headers.get('X-Audit-Client', '')
                 if not client or len(client) > 100:
                     return self.reply(400, {'error': 'Missing extension identity'})
                 try:
                     cmd = bus.poll(client, {'client_id': client, 'extension_id':
-                                           self.headers.get('X-Dia-Extension'), 'user_agent': self.headers.get('User-Agent')})
+                                           self.headers.get('X-Audit-Extension'), 'user_agent': self.headers.get('User-Agent')})
                     return self.reply(200 if cmd else 204, cmd)
                 except AuditError as e:
                     return self.reply(409, {'code': e.code, 'error': str(e)})
@@ -189,7 +189,7 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
                 if not isinstance(payload, dict):
                     raise ValueError('Expected object')
                 if self.path == '/result':
-                    if self.headers.get('X-Dia-Client') != bus.client:
+                    if self.headers.get('X-Audit-Client') != bus.client:
                         return self.reply(403, {'error': 'Different extension profile'})
                     bus.result(payload)
                     return self.reply(200, {'ok': True})
@@ -226,13 +226,13 @@ class BridgeClient:
             raise AuditError('bridge_auth' if e.code in {401, 403} else 'bridge_error',
                              f'Bridge returned HTTP {e.code}; check local pairing and port') from e
         except (URLError, TimeoutError, OSError) as e:
-            raise AuditError('bridge_unreachable', 'Local bridge is unavailable; run dia-audit doctor') from e
+            raise AuditError('bridge_unreachable', 'Local bridge is unavailable; run chromium-audit doctor') from e
 
     def ensure(self):
         with self.lock:
             try:
                 health = self.request('/health')
-                if health.get('service') != 'dia-audit':
+                if health.get('service') != 'chromium-audit':
                     raise AuditError('port_conflict', 'A different service uses the configured port')
                 return health
             except AuditError as e:
@@ -255,7 +255,7 @@ class BridgeClient:
         if not health.get('extension_connected'):
             raise AuditError(
                 'extension_disconnected',
-                'The local bridge is responding, but the Dia extension has not polled recently. Check the Dia Audit Bridge options page; load or reload the extension only if it is absent or disabled.'
+                'The local bridge is responding, but the Chromium extension has not polled recently. Check the Chromium Web Audit Bridge options page; load or reload the extension only if it is absent or disabled.'
             )
         return health
 

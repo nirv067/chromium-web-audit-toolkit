@@ -14,9 +14,9 @@ from .storage import AuditError, Store
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Local Dia audits and evidence-led DIA reports')
-    parser.add_argument('--state-dir', type=Path, default=Path(os.environ.get('DIA_AUDIT_STATE_DIR', 'work/dia-audit-state')))
-    parser.add_argument('--output-dir', type=Path, default=Path(os.environ.get('DIA_AUDIT_OUTPUT_DIR', 'outputs/audits')))
+    parser = argparse.ArgumentParser(description='Local Chromium browser audits and evidence-led Data-Information-Analysis reports')
+    parser.add_argument('--state-dir', type=Path, default=Path(os.environ.get('CHROMIUM_AUDIT_STATE_DIR', 'work/chromium-audit-state')))
+    parser.add_argument('--output-dir', type=Path, default=Path(os.environ.get('CHROMIUM_AUDIT_OUTPUT_DIR', 'outputs/audits')))
     sub = parser.add_subparsers(dest='command', required=True)
     for command in ['setup', 'doctor', 'bridge', 'serve']:
         sub.add_parser(command)
@@ -24,7 +24,7 @@ def main(argv=None):
     pages.add_argument('--run-id')
     pages.add_argument('--url')
     pages.add_argument('--allow-private-network', action='store_true')
-    inst = sub.add_parser('install', help='Configure Dia Audit in supported agent clients')
+    inst = sub.add_parser('install', help='Configure Chromium Web Audit in supported agent clients')
     inst.add_argument('--target', choices=['all', 'antigravity', 'claude', 'cursor', 'windsurf', 'codex'], default='all')
     audit = sub.add_parser('audit', help='Discover bounded same-origin pages and scan viewports')
     audit.add_argument('url')
@@ -61,11 +61,11 @@ def main(argv=None):
                 result = {'extension_directory': str(extension),
                           'bridge_url': f"http://127.0.0.1:{store.config['port']}",
                           'pairing': 'automatic',
-                          'steps': ['Load the extension directory in Dia at chrome://extensions (Developer mode, Load unpacked).',
-                                    'Start the registered MCP server or dia-audit bridge.',
+                          'steps': ['Load the extension directory in your Chromium browser at chrome://extensions (Developer mode, Load unpacked).',
+                                    'Start the registered MCP server or chromium-audit bridge.',
                                     'The extension pairs and reconnects automatically when the local bridge is available.',
-                                    'Run dia-audit doctor, then audit a public web app.'],
-                          'mcp_server': {'command': str(Path(os.sys.executable).parent / 'dia-audit'),
+                                    'Run chromium-audit doctor, then audit a public web app.'],
+                          'mcp_server': {'command': str(Path(os.sys.executable).parent / 'chromium-audit'),
                                          'args': ['--state-dir', str(store.state), '--output-dir', str(store.output), 'serve']}}
                 result['extension_directory'] = str(extension)
             case 'install':
@@ -91,7 +91,7 @@ def main(argv=None):
                 elif args.target == 'codex':
                     result = install_codex(project, args.state_dir, args.output_dir)
             case 'bridge':
-                print('Dia audit bridge listening on loopback; pairing token is stored locally.', flush=True)
+                print('Chromium audit bridge listening on loopback; pairing token is stored locally.', flush=True)
                 make_server(store.config['token'], store.config['port']).serve_forever()
             case 'serve':
                 bridge.ensure()
@@ -100,11 +100,11 @@ def main(argv=None):
                 try:
                     health = bridge.request('/health')
                     result = {'ready': health.get('extension_connected', False), 'bridge': health,
-                              'dia_installed': Path('/Applications/Dia.app').exists(), 'active_run': store.active(),
+                              'browser_connected': health.get('extension_connected', False), 'active_run': store.active(),
                               'output_directory': str(store.output)}
                 except AuditError as e:
                     result = {'ready': False, 'code': e.code, 'message': str(e),
-                              'next_step': 'Run dia-audit bridge or start the MCP server, then load and pair the extension.'}
+                              'next_step': 'Run chromium-audit bridge or start the MCP server, then load and pair the extension.'}
             case 'pages':
                 result = engine.pages(args.run_id, args.url, args.allow_private_network)
             case 'audit':

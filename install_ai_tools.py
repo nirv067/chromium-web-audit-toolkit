@@ -18,7 +18,7 @@ from pathlib import Path
 # Add src to path so it can run standalone
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'src'))
 
-from dia_audit.install import (
+from chromium_audit.install import (
     install_all,
     install_antigravity,
     install_claude,
@@ -39,7 +39,7 @@ def main():
     parser.add_argument(
         '--state-dir',
         type=Path,
-        default=Path(__file__).resolve().parent / 'work' / 'dia-audit-state',
+        default=Path(__file__).resolve().parent / 'work' / 'chromium-audit-state',
         help='State directory path',
     )
     parser.add_argument(

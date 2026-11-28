@@ -47,9 +47,9 @@ def export(store, run):
     counts = {s: sum(c['status'] == s for c in checks) for s in ['passed', 'failed', 'blocked', 'not_run']}
     executed = counts['passed'] + counts['failed']
     success = f"{counts['passed']}/{executed}" if executed else 'unknown (no executed assertions)'
-    lines = [f"# DIA audit: {run['origin']}", '', f"Run: `{run['id']}`  ",
+    lines = [f"# Data → Information → Analysis audit: {run['origin']}", '', f"Run: `{run['id']}`  ",
              f"Created: {run['created_at']}  ", f"Status: **{run['status']}**  ",
-             'Platform: Dia on macOS; viewport emulation, not physical-device testing.', '',
+             'Platform: Chromium-based browser on macOS; viewport emulation, not physical-device testing.', '',
              '## Data', '', f"Target: {clean_url(run['spec']['url'])}", '',
              f"Pages visited: {len(run['visited'])}; interaction attempts: {run['steps']}; evidence files: {len(run['evidence'])}.",
              f"Check counts: {json.dumps(counts)}. Executed assertion success: {success}.", '',
@@ -97,7 +97,7 @@ def export(store, run):
     for e in run['evidence']:
         if e['kind'] == 'screenshot':
             cards.append(f"<figure><figcaption>{html.escape(e['state'])} · {html.escape(str(e['viewport']))} · {html.escape(e['url'])}</figcaption><a href='{e['path']}'><img src='{e['path']}' loading='lazy' alt='{html.escape(e['state'], quote=True)}'></a></figure>")
-    (base / 'evidence.html').write_text("<!doctype html><html lang='en'><meta charset='utf-8'><title>Dia audit evidence</title><style>body{font:16px system-ui;margin:32px;background:#f5f7f6;color:#203b30}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:24px}figure{margin:0;background:white;padding:16px}img{max-width:100%}figcaption{overflow-wrap:anywhere;margin-bottom:12px}</style><h1>Audit screenshots</h1><p>Viewport emulation; compare identical states and dimensions.</p><main>" + ''.join(cards) + '</main></html>', encoding='utf-8')
+    (base / 'evidence.html').write_text("<!doctype html><html lang='en'><meta charset='utf-8'><title>Chromium audit evidence</title><style>body{font:16px system-ui;margin:32px;background:#f5f7f6;color:#203b30}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:24px}figure{margin:0;background:white;padding:16px}img{max-width:100%}figcaption{overflow-wrap:anywhere;margin-bottom:12px}</style><h1>Audit screenshots</h1><p>Viewport emulation; compare identical states and dimensions.</p><main>" + ''.join(cards) + '</main></html>', encoding='utf-8')
     return {k: str(base / v) for k, v in [('report', 'report.md'), ('context', 'context.json'), ('evidence_viewer', 'evidence.html')]}
 
 
