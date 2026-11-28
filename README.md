@@ -2,7 +2,7 @@
 
 Audit web apps through Chromium-based browsers with an MCP-compatible AI client. A local MCP server, paired browser extension, and audit skill collect functional, visual, performance, design-system and accessibility evidence in a reusable audit record.
 
-**New here?** Start with the [product overview](site/index.html) or jump to [installation](#install). Preview a plan before it opens Chromium, then review the evidence-backed report and its coverage limits.
+**New here?** Start with the [product overview](https://nirv067.github.io/chromium-web-audit-toolkit/) or jump to [installation](#install). Preview a plan before it opens Chromium, then review the evidence-backed report and its coverage limits.
 
 ## Feature highlights
 
