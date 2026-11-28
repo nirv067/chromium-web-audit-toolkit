@@ -19,12 +19,15 @@ Help a first-time user get from installation to a useful, trustworthy audit repo
 
 **Delivered:** plain-text `doctor` guidance, extension connection checklist, two non-interactive starter presets, and a read-only plan preview that masks fill values and redacts sensitive URLs.
 
+**Follow-up delivered:** the packaged skill now guides a first-time user from readiness and scope selection through plan review, run recovery, cleanup, and report handoff.
+
 ### 2. Live run progress and recovery — implemented in this branch
 
 - Show pages, states, viewports and checks completed, with the current blocker and remaining limits.
 - Make pause, manual sign-in, resume and cleanup states easy to understand.
 - Keep uncertain browser actions clearly marked so users know to inspect the page before continuing.
 - Expose current progress, captured states, journey cursors, blockers, and suggested next steps through `audit_status`.
+- Add `chromium-audit status RUN_ID --watch` for readable progress updates and Ctrl+C-safe watch exit.
 
 **Success measures:** fewer abandoned runs and fewer repeated setup or recovery questions.
 
@@ -34,6 +37,7 @@ Help a first-time user get from installation to a useful, trustworthy audit repo
 - For each finding, show evidence, reproduction steps, expected and actual behavior, and a practical next step.
 - Distinguish automated checks, observed failures and items that need human review.
 - Export a concise `summary.md` and portable `findings.json` alongside the detailed report.
+- Add an offline `report.html` that joins the summary, findings, linked evidence, check coverage, human-review recommendations, and limitations.
 
 **Success measures:** users can reproduce findings and report which recommendations were useful.
 
@@ -42,6 +46,7 @@ Help a first-time user get from installation to a useful, trustworthy audit repo
 - Make the before/after comparison easy to read and link each change to matching evidence.
 - Provide a concise stakeholder report and a detailed engineering report from the same evidence.
 - Export tracker-friendly findings without local evidence paths and create copy/paste-ready issue drafts, with a privacy review reminder.
+- List recent runs with `chromium-audit runs` to make existing audits easier to find before comparing them.
 - Direct issue-tracker or pull-request posting remains a follow-up once a provider and authentication flow are selected.
 
 **Success measures:** repeat-audit rate, findings resolved between runs and report sharing by intended audiences.

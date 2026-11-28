@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import time
 from pathlib import Path
 
 from .bridge import BridgeClient, make_server
@@ -49,6 +50,10 @@ def main(argv=None):
     status = sub.add_parser('status')
     status.add_argument('run_id')
     status.add_argument('--resume', action='store_true')
+    status.add_argument('--watch', action='store_true', help='Refresh human-readable progress until the run stops')
+    status.add_argument('--interval', type=float, default=2.5, help='Seconds between refreshes with --watch (default: 2.5)')
+    runs = sub.add_parser('runs', help='List recent local audit runs')
+    runs.add_argument('--limit', type=int, default=20, help='Maximum runs to show (default: 20, max: 1000)')
     finish = sub.add_parser('finish')
     finish.add_argument('run_id')
     finish.add_argument('--skip-cleanup', action='store_true')
@@ -136,7 +141,16 @@ def main(argv=None):
                 bridge.ensure()
                 result = engine.discover(AuditSpec.model_validate_json(args.spec.read_text()))
             case 'status':
+                if args.watch and (args.interval < 0.25 or args.interval > 60):
+                    raise ValueError('--interval must be between 0.25 and 60 seconds')
                 result = engine.status(args.run_id, args.resume)
+                if args.watch:
+                    watch_status(engine, args.run_id, result, args.interval)
+                    return 0
+            case 'runs':
+                if not 1 <= args.limit <= 1000:
+                    raise ValueError('--limit must be between 1 and 1000')
+                result = store.recent_runs(args.limit)
             case 'finish':
                 result = engine.finish(args.run_id, not args.skip_cleanup)
             case 'export':
@@ -150,6 +164,10 @@ def main(argv=None):
                 print(format_doctor(result))
             elif args.command in {'quickstart', 'preview'}:
                 print(result['message'])
+            elif args.command == 'status' and args.watch:
+                print(format_status(result))
+            elif args.command == 'runs':
+                print(format_runs(result))
             else:
                 print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0 if args.command != 'doctor' or result.get('ready') else 1
@@ -196,6 +214,80 @@ def format_doctor(result: dict) -> str:
         lines.extend(['', f"Active audit: {result['active_run']}"])
     if result.get('output_directory'):
         lines.extend(['', f"Reports folder: {result['output_directory']}"])
+    return '\n'.join(lines)
+
+
+def _status_signature(result: dict) -> str:
+    """Ignore unchanged polls so watch mode stays readable in a terminal or log."""
+    return json.dumps({key: result.get(key) for key in (
+        'status', 'steps', 'visited', 'evidence_count', 'finding_count',
+        'progress', 'blocker', 'next_action')}, sort_keys=True, ensure_ascii=False)
+
+
+def watch_status(engine: Engine, run_id: str, current: dict, interval: float) -> None:
+    """Poll saved status only; never resumes or replays browser actions."""
+    last_signature = None
+    try:
+        while True:
+            signature = _status_signature(current)
+            if signature != last_signature:
+                if last_signature is not None:
+                    print('', flush=True)
+                print(format_status(current), flush=True)
+                last_signature = signature
+            if current.get('status') != 'running':
+                return
+            time.sleep(interval)
+            current = engine.status(run_id)
+    except KeyboardInterrupt:
+        print('\nStopped watching; the audit keeps running.', flush=True)
+        raise
+
+
+def format_status(result: dict) -> str:
+    progress = result.get('progress', {})
+    pages = progress.get('pages', {})
+    interactions = progress.get('interactions', {})
+    checks = progress.get('checks', {})
+    active_time = progress.get('active_time_seconds', 0)
+    time_limit = progress.get('active_time_limit_seconds', 0)
+    lines = [
+        f"Audit {result.get('id', 'unknown')}: {result.get('status', 'unknown')}",
+        f"Pages: {pages.get('visited', len(result.get('visited', [])))}/{pages.get('limit', '?')} · "
+        f"Interactions: {interactions.get('completed', result.get('steps', 0))}/{interactions.get('limit', '?')}",
+        f"Checks: {checks.get('passed', 0)} passed, {checks.get('failed', 0)} failed, "
+        f"{checks.get('blocked', 0)} blocked, {checks.get('not_run', 0)} not run",
+        f"Evidence: {progress.get('evidence_count', result.get('evidence_count', 0))} · "
+        f"Findings: {progress.get('findings_count', result.get('finding_count', 0))} · "
+        f"Active time: {active_time:g}/{time_limit:g}s",
+    ]
+    journeys = progress.get('journeys', [])
+    for journey in journeys:
+        steps = journey.get('steps', {})
+        cleanup = journey.get('cleanup', {})
+        lines.append(f"Journey {journey.get('title', journey.get('id', ''))}: "
+                     f"{steps.get('completed', 0)}/{steps.get('total', 0)} steps, "
+                     f"{cleanup.get('completed', 0)}/{cleanup.get('total', 0)} cleanup")
+    blocker = result.get('blocker')
+    if blocker:
+        lines.extend(['', f"Blocked: {blocker.get('message', 'Inspect the current page before continuing.')}"])
+    next_action = result.get('next_action', {})
+    if next_action.get('message'):
+        lines.extend(['', f"Next: {next_action['message']}"])
+    if result.get('status') == 'running':
+        lines.append('Watching for saved progress updates. Press Ctrl+C to stop watching; the audit keeps running.')
+    return '\n'.join(lines)
+
+
+def format_runs(runs: list[dict]) -> str:
+    if not runs:
+        return 'No saved audit runs yet. Start one with `chromium-audit run <spec.json>`.'
+    lines = ['Recent audit runs (newest first):']
+    for run in runs:
+        active = ' · active' if run.get('active') else ''
+        lines.append(f"- {run['id']} · {run['status']}{active} · {run['created_at']} · "
+                     f"{run['target']} · {run['pages_visited']} pages · {run['findings_total']} findings")
+    lines.append('Use `chromium-audit status RUN_ID` to inspect a run.')
     return '\n'.join(lines)
 
 
