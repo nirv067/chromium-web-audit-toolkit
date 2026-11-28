@@ -2,9 +2,109 @@ from __future__ import annotations
 
 import html
 import json
+import os
 from urllib.parse import urlsplit
 
 from .storage import AuditError, atomic_json, clean_url, now
+
+
+SEVERITY_ORDER = {'critical': 0, 'high': 1, 'medium': 2, 'low': 3, 'info': 4}
+
+
+def _sorted_findings(findings: list[dict]) -> list[dict]:
+    return sorted(findings, key=lambda finding: (
+        SEVERITY_ORDER.get(finding.get('severity'), len(SEVERITY_ORDER)),
+        str(finding.get('title', '')).casefold(),
+    ))
+
+
+def _finding_evidence_status(finding: dict) -> str:
+    if finding.get('verification_status') != 'observed':
+        return 'Needs human review'
+    check_key = finding.get('check_key', '')
+    if check_key.startswith(('a11y:', 'console:', 'link:', 'perf:', 'tokens:', 'typography:')):
+        return 'Automated check · observed failure'
+    if check_key.startswith('journey:'):
+        return 'Journey assertion · observed failure'
+    return 'Observed against a failed check'
+
+
+def _shareable_findings(run: dict) -> dict:
+    """Create a portable tracker-friendly export without local file paths."""
+    fields = (
+        'id', 'title', 'description', 'claim_type', 'severity', 'confidence',
+        'verification_status', 'check_key', 'journey_id', 'expected_result',
+        'actual_result', 'reproduction_steps', 'recommendation', 'evidence_ids',
+    )
+    findings = [
+        {**{key: finding.get(key) for key in fields},
+         'evidence_status': _finding_evidence_status(finding)}
+        for finding in _sorted_findings(run['findings'])
+    ]
+    return {
+        'schema_version': '1.0.0',
+        'run_id': run['id'],
+        'created_at': run['created_at'],
+        'target': clean_url(run['spec']['url']),
+        'status': run['status'],
+        'findings': findings,
+        'notice': ('Evidence IDs refer to the source audit; this export contains no local evidence file paths. '
+                   'Finding text and evidence references may contain user-visible or private application content. '
+                   'Review them before sharing outside the intended audience.'),
+    }
+
+
+def _write_summary(base, run: dict, counts: dict[str, int]) -> None:
+    findings = _sorted_findings(run['findings'])
+    evidence_by_id = {e['id']: e for e in run['evidence']}
+    observed = sum(f.get('verification_status') == 'observed' for f in findings)
+    review = len(findings) - observed
+    severity_counts = {severity: sum(f.get('severity') == severity for f in findings)
+                       for severity in SEVERITY_ORDER}
+    executed = counts['passed'] + counts['failed']
+    lines = [
+        f"# Audit summary: {clean_url(run['spec']['url'])}", '',
+        f"Run: `{run['id']}` · status: **{run['status']}** · created: {run['created_at']}", '',
+        'This summary reflects only the pages, states and checks recorded in this run. Finding order uses recorded severity and does not estimate business impact.',
+        'Finding text and linked evidence may contain information visible in the app, including signed-in account content. Review before sharing.', '',
+        '## At a glance', '',
+        f"- Pages visited: {len(run['visited'])}; evidence files: {len(run['evidence'])}.",
+        f"- Checks: {executed} executed ({counts['passed']} passed, {counts['failed']} failed), {counts['blocked']} blocked, {counts['not_run']} not run.",
+        f"- Findings: {len(findings)} total; {observed} observed against failed checks; {review} need human review.",
+        '- Findings by recorded severity: ' + ', '.join(f'{severity} {count}' for severity, count in severity_counts.items()) + '.', '',
+        '## Findings to review', '',
+    ]
+    if not findings:
+        lines += ['No findings were recorded. This is not proof that the application has no defects.', '']
+    for finding in findings[:10]:
+        lines += [
+            f"### {finding['title']}", '',
+            f"**{finding['severity'].title()} · {finding['claim_type'].title()} · {_finding_evidence_status(finding)} · confidence {finding['confidence']} · `{finding['id']}`**", '',
+            finding['description'], '',
+            f"- Expected: {finding['expected_result']}",
+            f"- Actual: {finding['actual_result']}",
+            f"- Suggested next step: {finding['recommendation']}",
+        ]
+        if finding.get('reproduction_steps'):
+            lines += ['', 'Reproduce:', '']
+            lines += [f'{index}. {step}' for index, step in enumerate(finding['reproduction_steps'], 1)]
+        evidence_links = []
+        for evidence_id in finding['evidence_ids']:
+            evidence = evidence_by_id.get(evidence_id)
+            if evidence:
+                label = f"{evidence_id}: {evidence['kind']}, {clean_url(evidence['url'])}, {evidence.get('state', 'page')}, {evidence.get('viewport')}"
+                evidence_links.append(f"[{label}]({evidence['path']})")
+            else:
+                evidence_links.append(evidence_id)
+        lines += ['', 'Evidence: ' + (' · '.join(evidence_links) or 'none') + '.', '']
+    if len(findings) > 10:
+        lines += [f"{len(findings) - 10} additional findings are in [report.md](report.md).", '']
+    if run.get('limitations'):
+        lines += ['## Limits to keep in mind', '']
+        lines += ['- ' + item for item in dict.fromkeys(run['limitations'])]
+        lines.append('')
+    lines += ['Full details: [report.md](report.md) · [screenshots](evidence.html) · [tracker-friendly findings](findings.json).', '']
+    (base / 'summary.md').write_text('\n'.join(lines), encoding='utf-8')
 
 
 def coverage_key(evidence: dict, check: str) -> str:
@@ -66,9 +166,10 @@ def export(store, run):
               'Findings below preserve their claim type and confidence. A heuristic concern is not a verified product defect.', '']
     if not run['findings']:
         lines += ['No findings recorded. This does not establish that the application has no defects.', '']
-    for f in sorted(run['findings'], key=lambda f: ['critical', 'high', 'medium', 'low', 'info'].index(f['severity'])):
+    findings = _sorted_findings(run['findings'])
+    for f in findings:
         lines += [f"### {f['id']}: {f['title']}", '',
-                  f"Type: {f['claim_type']}; severity: {f['severity']}; confidence: {f['confidence']}; verification: {f['verification_status']}.",
+                  f"Type: {f['claim_type']}; severity: {f['severity']}; confidence: {f['confidence']}; evidence status: {_finding_evidence_status(f)}.",
                   '', f['description'], '', f"Expected: {f['expected_result']}", f"Actual: {f['actual_result']}",
                   f"Evidence: {', '.join(f['evidence_ids'])}", '']
         if f['reproduction_steps']:
@@ -78,7 +179,7 @@ def export(store, run):
               'Prioritize reproduced journey failures, then supported accessibility and layout findings. Validate inferred usability concerns with representative users.', '',
               '### Recommended next actions', '']
     if run['findings']:
-        lines += [f"- {f['recommendation']} (finding {f['id']}; confidence {f['confidence']})." for f in run['findings']]
+        lines += [f"- {f['recommendation']} (finding {f['id']}; confidence {f['confidence']})." for f in findings]
     else:
         lines += ['- Supply critical user journeys and expected outcomes to increase functional coverage.']
     lines += ['', '### Limitations and incomplete work', '']
@@ -90,15 +191,23 @@ def export(store, run):
     lines += ['- ' + limitation for limitation in limitations]
     if run.get('cleanup_errors'):
         lines += ['', '### Cleanup issues', '', '```json', json.dumps(run['cleanup_errors'], indent=2), '```']
-    lines += ['', 'Machine-readable context: [context.json](context.json).', '']
+    lines += ['', 'Audience summary: [summary.md](summary.md).',
+              'Tracker-friendly findings: [findings.json](findings.json).',
+              'Machine-readable context: [context.json](context.json).', '']
     (base / 'report.md').write_text('\n'.join(lines), encoding='utf-8')
+    shareable = _shareable_findings(run)
+    atomic_json(base / 'findings.json', shareable)
+    _write_summary(base, run, counts)
     # A simple evidence viewer, not an application dashboard.
     cards = []
     for e in run['evidence']:
         if e['kind'] == 'screenshot':
             cards.append(f"<figure><figcaption>{html.escape(e['state'])} · {html.escape(str(e['viewport']))} · {html.escape(e['url'])}</figcaption><a href='{e['path']}'><img src='{e['path']}' loading='lazy' alt='{html.escape(e['state'], quote=True)}'></a></figure>")
     (base / 'evidence.html').write_text("<!doctype html><html lang='en'><meta charset='utf-8'><title>Chromium audit evidence</title><style>body{font:16px system-ui;margin:32px;background:#f5f7f6;color:#203b30}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:24px}figure{margin:0;background:white;padding:16px}img{max-width:100%}figcaption{overflow-wrap:anywhere;margin-bottom:12px}</style><h1>Audit screenshots</h1><p>Viewport emulation; compare identical states and dimensions.</p><main>" + ''.join(cards) + '</main></html>', encoding='utf-8')
-    return {k: str(base / v) for k, v in [('report', 'report.md'), ('context', 'context.json'), ('evidence_viewer', 'evidence.html')]}
+    return {k: str(base / v) for k, v in [
+        ('report', 'report.md'), ('summary', 'summary.md'), ('findings', 'findings.json'),
+        ('context', 'context.json'), ('evidence_viewer', 'evidence.html'),
+    ]}
 
 
 def compare(store, before, after):
@@ -176,21 +285,38 @@ def compare(store, before, after):
     dest = store.directory(after['id']) / ('comparison-' + before['id'] + '.json')
     atomic_json(dest, result)
     md = dest.with_suffix('.md')
+    bucket_names = [('new', 'New'), ('persistent', 'Still present'),
+                    ('resolved', 'Resolved'), ('not_rechecked', 'Not checked again')]
     lines = ['# Audit comparison', '', f"Before: `{before['id']}`; after: `{after['id']}`.", '',
-             'Only findings whose exact state and check were executed can be resolved. Finding identity uses route, state, viewport, check and selector.', '']
-    for bucket in ['new', 'persistent', 'resolved', 'not_rechecked']:
-        lines += ['## ' + bucket.replace('_', ' ').title(), '']
-        lines += ['- ' + f['title'] for f in result[bucket]] or ['None.']
+             'Only findings whose exact state and check were executed can be resolved. Finding identity uses route, state, viewport, check and selector.', '',
+             '| Change | Count |', '|---|---:|']
+    lines += [f'| {label} | {len(result[bucket])} |' for bucket, label in bucket_names]
+    lines += ['', '## Changes', '']
+    for bucket, label in bucket_names:
+        lines += ['### ' + label, '']
+        if result[bucket]:
+            for finding in result[bucket]:
+                ids = []
+                if finding.get('before_finding_id'):
+                    ids.append('before `' + finding['before_finding_id'] + '`')
+                if finding.get('after_finding_id'):
+                    ids.append('after `' + finding['after_finding_id'] + '`')
+                lines.append('- **' + finding['title'] + '**' + (f" ({'; '.join(ids)})" if ids else ''))
+        else:
+            lines.append('None.')
         lines.append('')
     if visual_regressions:
         lines += ['## Visual Regressions', '']
         for vr in visual_regressions:
-            lines.append(f"- State `{vr['state']}` ({vr['viewport']}): **{vr['diff_ratio'] * 100:.1f}% pixel drift** detected. Diff image: [diff]({vr['diff_image']}).")
+            diff_link = os.path.relpath(vr['diff_image'], md.parent)
+            lines.append(f"- State `{vr['state']}` ({vr['viewport']}): **{vr['diff_ratio'] * 100:.1f}% pixel drift** detected. Diff image: [view diff]({diff_link}).")
         lines.append('')
     lines += ['## Matched screenshots', '']
     for pair in result['screenshot_pairs']:
         diff_note = f" (drift: {pair['diff_ratio'] * 100:.1f}%)" if pair.get('drift_detected') else ""
         incomparable = ' (not compared: dimensions differ)' if pair.get('comparable') is False else ''
-        lines += [f"- {pair['state']} {pair['viewport']}: [before]({pair['before']}) · [after]({pair['after']}){diff_note}{incomparable}."]
+        before_link = os.path.relpath(pair['before'], md.parent)
+        after_link = os.path.relpath(pair['after'], md.parent)
+        lines += [f"- {pair['state']} {pair['viewport']}: [before]({before_link}) · [after]({after_link}){diff_note}{incomparable}."]
     md.write_text('\n'.join(lines) + '\n')
     return {'comparison_json': str(dest), 'comparison_report': str(md), **result}
