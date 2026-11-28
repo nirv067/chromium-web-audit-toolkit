@@ -200,7 +200,7 @@ class Browser:
             visit(root);return out;
           };
           let all;
-          if(t.startsWith('ref:')) all=[window.__diaAuditRefs?.get(t.slice(4))];
+          if(t.startsWith('ref:')) all=[window.__chromiumAuditRefs?.get(t.slice(4))];
           else {
             all=[document];
             for(const rawPart of t.split(' >> ')) {
@@ -222,7 +222,7 @@ class Browser:
           const e=visible[0];e.scrollIntoView({block:'center'}); const b=e.getBoundingClientRect();
           const submitControl=e.closest('button,input[type=submit],input[type=image]');
           const form=submitControl?.form||e.closest('form');
-          window.__diaAuditTarget=e;
+          window.__chromiumAuditTarget=e;
           return {x:b.x+b.width/2,y:b.y+b.height/2,width:b.width,height:b.height,
             tag:e.tagName.toLowerCase(),type:e.type||e.getAttribute('type'),role:e.getAttribute('role'),
             submit:!!(form&&submitControl&&(submitControl.type==='submit'||submitControl.type==='image')),
@@ -237,7 +237,7 @@ class Browser:
             return self.evaluate(run, '''(() => {
                 const t = TARGET;
                 let el = null;
-                if (t.startsWith('ref:')) el = window.__diaAuditRefs?.get(t.slice(4));
+                if (t.startsWith('ref:')) el = window.__chromiumAuditRefs?.get(t.slice(4));
                 else {
                     try { el = document.querySelector(t); } catch(e){}
                 }
@@ -387,7 +387,7 @@ class Browser:
                 raise AuditError('cleanup_required', 'Enter key actions require a mutating journey with cleanup')
             if action.target:
                 self.element_info(run, action.target)
-                self.evaluate(run, 'window.__diaAuditTarget.focus()')
+                self.evaluate(run, 'window.__chromiumAuditTarget.focus()')
             key, code, vk, text, modifiers = self._resolve_key(action.value)
             base_evt = {'key': key, 'code': code, 'windowsVirtualKeyCode': vk, 'modifiers': modifiers}
             self.cdp(run, 'Input.dispatchKeyEvent', {'type': 'keyDown', **base_evt, **({'text': text} if text else {})})
@@ -436,7 +436,7 @@ class Browser:
                 raise AuditError('manual_input', 'Passwords and file selection require manual input in the selected browser')
             if info['tag'] == 'select':
                 selected = self.evaluate(run, '''(() => {
-                  const el = window.__diaAuditTarget;
+                  const el = window.__chromiumAuditTarget;
                   const val = VALUE;
                   const opt = [...el.options].find(o => o.value === val || (o.textContent || '').trim() === val);
                   if (!opt) throw new Error('Select option not found: ' + val);
@@ -448,7 +448,7 @@ class Browser:
                 return {'filled': True, 'value': selected}
             if info.get('contenteditable'):
                 self.evaluate(run, '''(() => {
-                  const el = window.__diaAuditTarget;
+                  const el = window.__chromiumAuditTarget;
                   el.focus();
                   const range = document.createRange();
                   range.selectNodeContents(el);
@@ -462,12 +462,12 @@ class Browser:
                 return {'filled': True}
             if info['tag'] not in {'input', 'textarea'}:
                 raise AuditError('unsupported_input', 'Only inputs, textareas, selects, and contenteditable regions can be filled')
-            self.evaluate(run, "window.__diaAuditTarget.focus(); window.__diaAuditTarget.select()")
+            self.evaluate(run, "window.__chromiumAuditTarget.focus(); window.__chromiumAuditTarget.select()")
             if action.value:
                 self.cdp(run, 'Input.insertText', {'text': action.value})
             else:
                 self.evaluate(run, '''(() => {
-                  const el = window.__diaAuditTarget;
+                  const el = window.__chromiumAuditTarget;
                   const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
                   Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, '');
                   el.dispatchEvent(new Event('input', {bubbles: true}));
@@ -499,7 +499,7 @@ class Browser:
               blocked.push({src: f.src, reason: 'Cross-origin or sandboxed frame not scanned individually'});
             }
           }
-          window.__diaAuditFrameLimitations = blocked;
+          window.__chromiumAuditFrameLimitations = blocked;
         })()'''.replace('AXE_SRC', json.dumps(axe))
         self.evaluate(run, inject_frames_js, timeout=30)
         return self.evaluate(run, '''axe.run(document, {runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}}).then(r=>({
@@ -507,7 +507,7 @@ class Browser:
           violations:r.violations.map(v=>({id:v.id,impact:v.impact,description:v.description,help:v.help,helpUrl:v.helpUrl,tags:v.tags,nodes:v.nodes.map(n=>({target:n.target,failureSummary:n.failureSummary}))})),
           incomplete:r.incomplete.map(v=>({id:v.id,description:v.description,nodes:v.nodes.map(n=>({target:n.target}))})),
           passes:r.passes.map(v=>v.id),inapplicable:r.inapplicable.map(v=>v.id),
-          frame_limitations:window.__diaAuditFrameLimitations||[]
+          frame_limitations:window.__chromiumAuditFrameLimitations||[]
         }))''', timeout=60)
 
     def design_tokens_and_typography(self, run):

@@ -89,7 +89,7 @@
     }
   }
 
-  window.__diaAuditRefs = refs;
+  window.__chromiumAuditRefs = refs;
   return {
     url: location.href,
     title: document.title,

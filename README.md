@@ -31,7 +31,7 @@ Install globally for Codex with:
 uv run chromium-audit install --target codex
 ```
 
-This adds the `chromium-audit` MCP server to `~/.codex/config.toml` and copies the packaged skill to `~/.agents/skills/chromium-web-audit/`. The installer replaces an existing `dia-audit` registration during migration. Existing run data remains in its original state directory; pass that directory with `--state-dir` to continue an earlier run. Config updates preserve unrelated settings, are atomic, and fail closed on malformed files. Reload Codex tools and skills after installation.
+This adds the `chromium-audit` MCP server to `~/.codex/config.toml` and copies the packaged skill to `~/.agents/skills/chromium-web-audit/`. The installer replaces an existing `dia-audit` registration; remove that entry manually if you configured the server yourself. Existing run data remains in its original state directory; pass that directory with `--state-dir` to continue an earlier run. Config updates preserve unrelated settings, are atomic, and fail closed on malformed files. Reload Codex tools and skills after installation.
 
 For manual setup, use the command and arguments printed by `setup`, or:
 
@@ -39,11 +39,9 @@ For manual setup, use the command and arguments printed by `setup`, or:
 codex mcp add chromium-audit -- /absolute/path/to/.venv/bin/chromium-audit --state-dir /absolute/path/to/state --output-dir /absolute/path/to/outputs/audits serve
 ```
 
-For a manually configured prior installation, remove the old `dia-audit` MCP entry before adding `chromium-audit`.
-
 The packaged `skills/chromium-web-audit/SKILL.md` is the source of truth. For project-only use, copy it into that project's `.agents/skills/` directory. Then ask:
 
-> Use $chromium-web-audit to audit https://my-public-app.example. Inspect public pages and the account already signed into your selected browser. Capture desktop, tablet and mobile-sized layouts, run accessibility checks, and export a Data → Information → Analysis (DIA) report. Compare with the previous run if available.
+> Use $chromium-web-audit to audit https://my-public-app.example. Inspect public pages and the account already signed into your selected browser. Capture desktop, tablet and mobile-sized layouts, run accessibility checks, and export a structured report that turns captured data into findings and analysis. Compare with the previous run if available.
 
 Local MCP registration does not by itself make the toolkit available to hosted ChatGPT web. The toolkit has no remote/cloud service or separate LLM API integration.
 
@@ -83,7 +81,7 @@ Each run gets a unique directory containing:
 
 | File | Contents |
 |---|---|
-| `report.md` | Evidence, check counts, findings, recommendations and explicit limitations organized using Data → Information → Analysis (DIA). |
+| `report.md` | Evidence, check counts, findings, recommendations and explicit limitations organized into captured evidence, findings and analysis. |
 | `context.json` | Versioned LLM context with claim types, confidence, source evidence, checks and missing data. |
 | `evidence.html` | Local screenshot gallery. |
 | `evidence/` | PNG captures and JSON page/accessibility/diagnostic evidence, identified by hashes. |

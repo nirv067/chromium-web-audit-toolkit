@@ -10,6 +10,10 @@ from pathlib import Path
 from typing import Any, Dict
 
 
+MCP_SERVER_NAME = "chromium-audit"
+LEGACY_MCP_SERVER_NAME = "dia-audit"  # Remove this migration alias after the next major release.
+
+
 def get_chromium_audit_command(project_dir: Path, state_dir: Path, output_dir: Path) -> dict[str, Any]:
     venv_bin = project_dir / '.venv' / 'bin' / 'chromium-audit'
     args = [
@@ -75,7 +79,8 @@ def update_codex_toml(file_path: Path, section: str) -> None:
     existing = file_path.read_text(encoding='utf-8') if file_path.exists() else ''
     tomllib.loads(existing)
     lines = existing.splitlines()
-    header = re.compile(r'^\s*\[\s*mcp_servers\s*\.\s*(?:"(?:chromium-audit|dia-audit)"|(?:chromium-audit|dia-audit))\s*\]\s*(?:#.*)?$')
+    names = "|".join(re.escape(name) for name in (MCP_SERVER_NAME, LEGACY_MCP_SERVER_NAME))
+    header = re.compile(r'^\s*\[\s*mcp_servers\s*\.\s*(?:"(?:' + names + r')"|(?:' + names + r'))\s*\]\s*(?:#.*)?$')
     starts = [i for i, line in enumerate(lines) if header.match(line)]
     for start in reversed(starts):
         end = start + 1
@@ -98,8 +103,8 @@ def install_antigravity(project_dir: Path, state_dir: Path, output_dir: Path) ->
     cmd_info = get_chromium_audit_command(project_dir, state_dir, output_dir)
     def update_mcp(data):
         servers = data.setdefault('mcpServers', {})
-        servers.pop('dia-audit', None)
-        servers['chromium-audit'] = cmd_info
+        servers.pop(LEGACY_MCP_SERVER_NAME, None)
+        servers[MCP_SERVER_NAME] = cmd_info
         return data
 
     mcp_updated = update_json_file(mcp_file, update_mcp)
@@ -128,8 +133,8 @@ def install_claude(project_dir: Path, state_dir: Path, output_dir: Path) -> dict
 
     def update_mcp(data):
         servers = data.setdefault('mcpServers', {})
-        servers.pop('dia-audit', None)
-        servers['chromium-audit'] = cmd_info
+        servers.pop(LEGACY_MCP_SERVER_NAME, None)
+        servers[MCP_SERVER_NAME] = cmd_info
         return data
 
     updated = update_json_file(claude_desktop_file, update_mcp)
@@ -148,8 +153,8 @@ def install_cursor(project_dir: Path, state_dir: Path, output_dir: Path) -> dict
 
     def update_mcp(data):
         servers = data.setdefault('mcpServers', {})
-        servers.pop('dia-audit', None)
-        servers['chromium-audit'] = cmd_info
+        servers.pop(LEGACY_MCP_SERVER_NAME, None)
+        servers[MCP_SERVER_NAME] = cmd_info
         return data
 
     updated = update_json_file(cursor_mcp, update_mcp)
@@ -180,8 +185,8 @@ def install_windsurf(project_dir: Path, state_dir: Path, output_dir: Path) -> di
 
     def update_mcp(data):
         servers = data.setdefault('mcpServers', {})
-        servers.pop('dia-audit', None)
-        servers['chromium-audit'] = cmd_info
+        servers.pop(LEGACY_MCP_SERVER_NAME, None)
+        servers[MCP_SERVER_NAME] = cmd_info
         return data
 
     updated = update_json_file(windsurf_mcp, update_mcp)
