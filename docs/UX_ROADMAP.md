@@ -1,0 +1,50 @@
+# User experience roadmap
+
+## Goal
+
+Help a first-time user get from installation to a useful, trustworthy audit report with fewer setup decisions and less translation of technical output.
+
+## Phases
+
+### 1. Onboarding and first audit
+
+- Show whether the local bridge and browser extension are ready.
+- Give a plain-language next step for each setup state.
+- Offer a guided first audit with a small set of safe presets.
+- Preview proposed journeys and any data-changing steps before they run.
+
+**Success measures:** setup completion rate, time to first report, and fewer runs blocked by connection setup.
+
+**Starting now:** add a plain-text `doctor` mode and make the extension status page explain connection states and recovery actions.
+
+### 2. Live run progress and recovery
+
+- Show pages, states, viewports and checks completed, with the current blocker and remaining limits.
+- Make pause, manual sign-in, resume and cleanup states easy to understand.
+- Keep uncertain browser actions clearly marked so users know to inspect the page before continuing.
+
+**Success measures:** fewer abandoned runs and fewer repeated setup or recovery questions.
+
+### 3. Findings people can act on
+
+- Lead with a short summary and prioritized findings.
+- For each finding, show evidence, reproduction steps, expected and actual behavior, and a practical next step.
+- Distinguish automated checks, observed failures and items that need human review.
+
+**Success measures:** users can reproduce findings and report which recommendations were useful.
+
+### 4. Repeat audits and sharing
+
+- Make the before/after comparison easy to read and link each change to matching evidence.
+- Provide a concise stakeholder report and a detailed engineering report from the same evidence.
+- Add optional integrations for exporting findings to team issue trackers or pull requests.
+
+**Success measures:** repeat-audit rate, findings resolved between runs and report sharing by intended audiences.
+
+## Product guardrails
+
+- Keep the browser connection local and do not ask users to share passwords in chat.
+- Preview data-changing journeys and require explicit cleanup before they run.
+- Never replay an uncertain action automatically.
+- State what was checked and what remains outside the audit's coverage.
+- Treat success metrics as product feedback, not as proof that an audit is complete or correct.

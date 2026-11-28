@@ -51,7 +51,7 @@ uv run chromium-audit bridge
 1. In your Chromium browser, open `chrome://extensions` and enable Developer mode.
 2. Choose **Load unpacked** and select this project's `extension` directory.
 3. Start the registered MCP server or run `uv run chromium-audit bridge`. The extension pairs automatically; its options page reports connection status.
-4. Run `uv run chromium-audit doctor`. It must report `ready: true` before live audits.
+4. Run `uv run chromium-audit doctor --format text`. Follow its next steps until it says the toolkit is ready. Use `--format json` for scripts and integrations.
 
 Pairing grants the locally built extension debugger access to pages you select. Load it only in the intended browser profile. Automatic pairing is limited to the extension's browser origin and the loopback bridge. The bridge secret stays in its private local state directory and the extension's local storage; it is neither printed by `setup` nor included in reports or source bundles.
 
