@@ -6,38 +6,43 @@ Help a first-time user get from installation to a useful, trustworthy audit repo
 
 ## Phases
 
-### 1. Onboarding and first audit
+### 1. Onboarding and first audit — implemented in this branch
 
 - Show whether the local bridge and browser extension are ready.
 - Give a plain-language next step for each setup state.
 - Offer a guided first audit with a small set of safe presets.
 - Preview proposed journeys and any data-changing steps before they run.
+- Use `doctor --format text` for readable connection checks, `quickstart` for safe starter plans, and `preview` to review a plan before running it.
+- Require an explicit flag before a quickstart plan can target a private network.
 
 **Success measures:** setup completion rate, time to first report, and fewer runs blocked by connection setup.
 
-**Starting now:** add a plain-text `doctor` mode and make the extension status page explain connection states and recovery actions.
+**Delivered:** plain-text `doctor` guidance, extension connection checklist, two non-interactive starter presets, and a read-only plan preview that masks fill values and redacts sensitive URLs.
 
-### 2. Live run progress and recovery
+### 2. Live run progress and recovery — implemented in this branch
 
 - Show pages, states, viewports and checks completed, with the current blocker and remaining limits.
 - Make pause, manual sign-in, resume and cleanup states easy to understand.
 - Keep uncertain browser actions clearly marked so users know to inspect the page before continuing.
+- Expose current progress, captured states, journey cursors, blockers, and suggested next steps through `audit_status`.
 
 **Success measures:** fewer abandoned runs and fewer repeated setup or recovery questions.
 
-### 3. Findings people can act on
+### 3. Findings people can act on — implemented in this branch
 
 - Lead with a short summary and prioritized findings.
 - For each finding, show evidence, reproduction steps, expected and actual behavior, and a practical next step.
 - Distinguish automated checks, observed failures and items that need human review.
+- Export a concise `summary.md` and portable `findings.json` alongside the detailed report.
 
 **Success measures:** users can reproduce findings and report which recommendations were useful.
 
-### 4. Repeat audits and sharing
+### 4. Repeat audits and sharing — first iteration implemented in this branch
 
 - Make the before/after comparison easy to read and link each change to matching evidence.
 - Provide a concise stakeholder report and a detailed engineering report from the same evidence.
-- Add optional integrations for exporting findings to team issue trackers or pull requests.
+- Export tracker-friendly findings without local evidence paths and create copy/paste-ready issue drafts, with a privacy review reminder.
+- Direct issue-tracker or pull-request posting remains a follow-up once a provider and authentication flow are selected.
 
 **Success measures:** repeat-audit rate, findings resolved between runs and report sharing by intended audiences.
 

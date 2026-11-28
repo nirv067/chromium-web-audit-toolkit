@@ -10,7 +10,7 @@ from .browser import Browser
 from .engine import Engine
 from .models import AuditSpec
 from .server import create_server
-from .storage import AuditError, Store, clean_url
+from .storage import AuditError, Store, clean_url, ensure_network_target
 
 
 def main(argv=None):
@@ -26,6 +26,8 @@ def main(argv=None):
     quickstart.add_argument('url', help='HTTP(S) URL to audit; private-network access stays off by default')
     quickstart.add_argument('--preset', choices=['overview', 'accessibility'], default='overview',
                             help='Choose a no-interaction starting plan (default: overview)')
+    quickstart.add_argument('--allow-private-network', action='store_true',
+                             help='Explicitly allow a trusted localhost or private-network target')
     quickstart.add_argument('--output', type=Path, default=Path('chromium-audit-spec.json'),
                              help='Where to save the audit plan (default: chromium-audit-spec.json)')
     quickstart.add_argument('--force', action='store_true', help='Replace the output file if it already exists')
@@ -117,7 +119,8 @@ def main(argv=None):
                     result = {'ready': False, 'code': e.code, 'message': str(e),
                               'next_step': 'Run chromium-audit bridge or start the MCP server, then load and pair the extension.'}
             case 'quickstart':
-                result = create_quickstart(args.url, args.preset, args.output, args.force)
+                result = create_quickstart(args.url, args.preset, args.output, args.force,
+                                           args.allow_private_network)
             case 'preview':
                 spec = AuditSpec.model_validate_json(args.spec.read_text(encoding='utf-8'))
                 result = preview_spec(spec, args.spec)
@@ -196,7 +199,8 @@ def format_doctor(result: dict) -> str:
     return '\n'.join(lines)
 
 
-def create_quickstart(url: str, preset: str, output: Path, force: bool) -> dict:
+def create_quickstart(url: str, preset: str, output: Path, force: bool,
+                      allow_private_network: bool = False) -> dict:
     """Write a safe starter specification; do not start a browser session."""
     goals = {
         'overview': [
@@ -208,7 +212,9 @@ def create_quickstart(url: str, preset: str, output: Path, force: bool) -> dict:
             'Inspect representative pages at desktop, tablet, and mobile-sized viewports.',
         ],
     }
-    spec = AuditSpec(url=url, goals=goals[preset], account_role='public visitor')
+    spec = AuditSpec(url=url, goals=goals[preset], account_role='public visitor',
+                     allow_private_network=allow_private_network)
+    ensure_network_target(spec.url, allow_private=spec.allow_private_network)
     if output.exists() and not force:
         raise FileExistsError(f'{output} already exists; choose another --output path or pass --force to replace it')
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -238,6 +244,9 @@ def preview_spec(spec: AuditSpec, path: Path) -> dict:
         '',
         'Page discovery and capture do not fill forms or submit data.',
     ]
+    if spec.goals:
+        lines.extend(['', 'Goals:'])
+        lines.extend(f'  - {goal}' for goal in spec.goals)
     if spec.journeys:
         lines.extend(['', f'Journey plans ({len(spec.journeys)}):'])
         for journey in spec.journeys:
