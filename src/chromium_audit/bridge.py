@@ -119,6 +119,9 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
                 pass
 
         def rate_limited(self) -> bool:
+            # All legitimate traffic shares 127.0.0.1, so only throttle requests without the token.
+            if hmac.compare_digest(self.headers.get('Authorization', ''), 'Bearer ' + token):
+                return False
             if not limiter.allow(self.client_address[0]):
                 self.reply(429, {'error': 'Too many requests'})
                 return True
