@@ -371,7 +371,7 @@ class Engine:
                     raise AuditError('out_of_scope', 'target_url must match the selected run origin')
                 run_private = run['spec'].get('allow_private_network', False) if run else False
                 ensure_network_target(target_url, allow_private=allow_private_network or run_private)
-            health = self._require_extension()
+            self._require_extension()
             pages = self.browser.pages()
             pages = [p for p in pages if origin(p['url']) == target_origin]
             return [{'page_id': p['tabId'], 'title': p.get('title'), 'url': clean_url(p['url']), 'active': p.get('active')} for p in pages]

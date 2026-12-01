@@ -157,7 +157,9 @@ def _local_evidence_path(value: object) -> str | None:
 
 def _write_report_viewer(base, run: dict, counts: dict[str, int]) -> None:
     """Write a static, accessible report page with local evidence links only."""
-    esc = lambda value: html.escape(str(value if value is not None else ''), quote=True)
+    def esc(value):
+        return html.escape(str(value if value is not None else ''), quote=True)
+
     findings = _sorted_findings(run['findings'])
     evidence_by_id = {item['id']: item for item in run['evidence']}
     observed = sum(item.get('verification_status') == 'observed' for item in findings)

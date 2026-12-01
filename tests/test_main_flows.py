@@ -8,8 +8,8 @@ import pytest
 from pydantic import ValidationError
 
 from chromium_audit.bridge import _RateLimiter
-from chromium_audit.models import Action, Assertion, AuditSpec, Finding, Journey
-from chromium_audit.storage import AuditError, Store, atomic_json, ensure_network_target, sha256
+from chromium_audit.models import Action, AuditSpec, Finding, Journey
+from chromium_audit.storage import AuditError, atomic_json, ensure_network_target, sha256
 
 PNG = bytes.fromhex(
     '89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c02'
@@ -135,7 +135,6 @@ def test_store_evidence_is_atomic(toolkit):
 
 async def test_invoke_wraps_unexpected_exception_as_tool_error(toolkit):
     from fastmcp import Client
-    from fastmcp.exceptions import ToolError
     from chromium_audit.server import create_server
 
     engine, _, _ = toolkit
@@ -226,7 +225,6 @@ def test_engine_save_failure_detaches_browser(toolkit, monkeypatch):
     engine, browser, store = toolkit
 
     detach_calls = []
-    original_call = None
 
     class TrackingBridge:
         def ensure(self):

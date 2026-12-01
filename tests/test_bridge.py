@@ -58,7 +58,7 @@ def test_pairing_preflight_and_extension_header_work_without_origin_on_get():
     url = f'http://127.0.0.1:{port}/pair/{extension_id}'
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        host = f'127.0.0.1:0'
+        host = '127.0.0.1:0'
         preflight = Request(url, method='OPTIONS', headers={
             'Host': host,
             'Origin': origin,
@@ -78,6 +78,29 @@ def test_pairing_preflight_and_extension_header_work_without_origin_on_get():
         with urlopen(request) as response:
             assert response.headers['Access-Control-Allow-Origin'] == origin
             assert json.load(response)['token'] == 'test-token'
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_rate_limit_skips_authenticated_requests(monkeypatch):
+    from chromium_audit import bridge
+    small = bridge._RateLimiter
+    monkeypatch.setattr(bridge, '_RateLimiter', lambda: small(max_requests=3, window=60.0))
+    server = bridge.make_server('test-token', 0)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f'http://127.0.0.1:{port}/health'
+        for _ in range(10):
+            with urlopen(Request(url, headers={'Host': '127.0.0.1:0', 'Authorization': 'Bearer test-token'})) as r:
+                assert r.status == 200
+        codes = []
+        for _ in range(5):
+            with pytest.raises(HTTPError) as e:
+                urlopen(Request(url, headers={'Host': '127.0.0.1:0', 'Authorization': 'Bearer wrong'}))
+            codes.append(e.value.code)
+        assert codes == [401, 401, 401, 429, 429]
     finally:
         server.shutdown()
         server.server_close()

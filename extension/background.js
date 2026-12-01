@@ -474,30 +474,40 @@ async function pollLoop() {
         continue;
       }
       if (!cmd || !cmd.id) continue;
-      console.log('[Chromium Audit Bridge] Executing command:', cmd.type);
-      let out;
-      try {
-        let result = await run(cmd);
-        // Tell the toolkit that logs before restoredAt are incomplete.
-        const cur = cmd.tabId != null ? sessions.get(cmd.tabId) : null;
-        if (cur && cur.restored && result && typeof result === 'object' && !Array.isArray(result) && result.restored === undefined)
-          result = { ...result, restored: true, restoredAt: cur.restoredAt };
-        out = { id: cmd.id, ok: true, result };
-        console.log('[Chromium Audit Bridge] Command success:', cmd.type);
-      } catch (e) {
-        console.error('[Chromium Audit Bridge] Command error:', cmd.type, e && e.name ? e.name : 'Error');
-        out = { id: cmd.id, ok: false, error: String(e && e.message ? e.message : e) };
-      }
-      try {
-        await post('/result', out);
-      } catch (e) {
-        // The bridge restarted mid-flight. Do not let this rejection kill the loop.
-        await new Promise((r) => setTimeout(r, 1000));
-      }
+      dispatch(cmd);
     }
   } finally {
     polling = false;
   }
+}
+
+async function execute(cmd) {
+  console.log('[Chromium Audit Bridge] Executing command:', cmd.type);
+  let out;
+  try {
+    let result = await run(cmd);
+    // Tell the toolkit that logs before restoredAt are incomplete.
+    const cur = cmd.tabId != null ? sessions.get(cmd.tabId) : null;
+    if (cur && cur.restored && result && typeof result === 'object' && !Array.isArray(result) && result.restored === undefined)
+      result = { ...result, restored: true, restoredAt: cur.restoredAt };
+    out = { id: cmd.id, ok: true, result };
+    console.log('[Chromium Audit Bridge] Command success:', cmd.type);
+  } catch (e) {
+    console.error('[Chromium Audit Bridge] Command error:', cmd.type, e && e.name ? e.name : 'Error');
+    out = { id: cmd.id, ok: false, error: String(e && e.message ? e.message : e) };
+  }
+  await post('/result', out);
+}
+
+// One serial lane per tab: a tab's commands keep their order, different tabs run in
+// parallel, and commands without a tab (list_tabs, create_tab) share a 'global' lane.
+const lanes = new Map();
+function dispatch(cmd, handler = execute) {
+  const key = cmd.tabId != null ? cmd.tabId : 'global';
+  const next = (lanes.get(key) || Promise.resolve()).then(() => handler(cmd)).catch(() => {});
+  lanes.set(key, next);
+  next.then(() => { if (lanes.get(key) === next) lanes.delete(key); });
+  return next;
 }
 
 // Manifest V3 kills the worker after ~30s without a chrome.* call or event, and a
@@ -543,4 +553,4 @@ chrome.runtime.onInstalled.addListener(() => wake());
 
 if (!globalThis.__AUDIT_TEST__) wake();
 
-export { restoreSessions, run, sessions, SESSIONS_KEY };
+export { restoreSessions, run, sessions, SESSIONS_KEY, dispatch, lanes };
