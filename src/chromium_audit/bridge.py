@@ -267,7 +267,7 @@ class BridgeClient:
             raise AuditError('bridge_auth' if e.code in {401, 403} else 'bridge_error',
                              f'Bridge returned HTTP {e.code}; check local pairing and port') from e
         except (URLError, TimeoutError, OSError) as e:
-            raise AuditError('bridge_unreachable', 'Local bridge is unavailable; run chromium-audit doctor') from e
+            raise AuditError('bridge_unreachable', 'Local bridge is not running. Start your MCP client (its chromium-audit server runs the bridge) or run: chromium-audit bridge') from e
 
     def ensure(self):
         with self.lock:
