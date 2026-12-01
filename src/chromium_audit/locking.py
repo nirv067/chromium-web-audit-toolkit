@@ -15,7 +15,7 @@ if sys.platform == "win32":
                 msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
                 return
             except OSError as e:
-                if e.errno != errno.EDEADLOCK:
+                if e.errno != errno.EDEADLK:
                     raise
 
     def unlock(f) -> None:

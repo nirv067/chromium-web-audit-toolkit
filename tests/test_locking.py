@@ -58,7 +58,7 @@ def test_windows_branch_retries_on_oserror(tmp_path, monkeypatch):
     def locking_fn(fd, mode, nbytes):
         calls.append((mode, nbytes))
         if mode == fake.LK_LOCK and calls.count((fake.LK_LOCK, 1)) == 1:
-            raise OSError(errno.EDEADLOCK, "timeout")
+            raise OSError(errno.EDEADLK, "timeout")
 
     fake.locking = locking_fn
     monkeypatch.setitem(sys.modules, "msvcrt", fake)
