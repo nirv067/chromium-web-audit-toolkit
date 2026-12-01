@@ -16,7 +16,10 @@ LEGACY_MCP_SERVER_NAME = "dia-audit"  # Remove this migration alias after the ne
 
 
 def get_chromium_audit_command(project_dir: Path, state_dir: Path, output_dir: Path) -> dict[str, Any]:
-    venv_bin = project_dir / '.venv' / 'bin' / 'chromium-audit'
+    if os.name == 'nt':
+        venv_bin = project_dir / '.venv' / 'Scripts' / 'chromium-audit.exe'
+    else:
+        venv_bin = project_dir / '.venv' / 'bin' / 'chromium-audit'
     args = [
         '--state-dir',
         str(state_dir.resolve()),
@@ -51,12 +54,26 @@ def skill_source(project_dir: Path) -> Path:
 def update_json_file(file_path: Path, update_fn) -> bool:
     data: Dict[str, Any] = {}
     if file_path.exists():
-        with open(file_path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
+        text = file_path.read_text(encoding='utf-8')
+        if text.strip():
+            try:
+                data = json.loads(text)
+            except json.JSONDecodeError as e:
+                raise json.JSONDecodeError(f'{file_path} is not valid JSON ({e.msg}); fix or remove it, then retry. '
+                                           'Nothing was changed', e.doc, e.pos) from e
+        if not isinstance(data, dict):
+            raise ValueError(f'{file_path} must contain a JSON object; fix it, then retry. Nothing was changed.')
     file_path.parent.mkdir(parents=True, exist_ok=True)
     updated_data = update_fn(data)
     _atomic_write(file_path, json.dumps(updated_data, indent=2, ensure_ascii=False) + '\n')
     return True
+
+
+def _mcp_servers(data: Dict[str, Any]) -> Dict[str, Any]:
+    servers = data.setdefault('mcpServers', {})
+    if not isinstance(servers, dict):
+        raise ValueError('"mcpServers" in the client config must be a JSON object; fix it, then retry. Nothing was changed.')
+    return servers
 
 
 def _atomic_write(path: Path, content: str) -> None:
@@ -116,7 +133,7 @@ def install_antigravity(project_dir: Path, state_dir: Path, output_dir: Path) ->
     # 1. Update MCP config
     cmd_info = get_chromium_audit_command(project_dir, state_dir, output_dir)
     def update_mcp(data):
-        servers = data.setdefault('mcpServers', {})
+        servers = _mcp_servers(data)
         servers.pop(LEGACY_MCP_SERVER_NAME, None)
         servers[MCP_SERVER_NAME] = cmd_info
         return data
@@ -142,11 +159,17 @@ def install_antigravity(project_dir: Path, state_dir: Path, output_dir: Path) ->
 
 def install_claude(project_dir: Path, state_dir: Path, output_dir: Path) -> dict[str, Any]:
     home = Path.home()
-    claude_desktop_file = home / 'Library' / 'Application Support' / 'Claude' / 'claude_desktop_config.json'
+    if sys.platform == 'darwin':
+        claude_dir = home / 'Library' / 'Application Support' / 'Claude'
+    elif os.name == 'nt':
+        claude_dir = Path(os.environ.get('APPDATA') or home / 'AppData' / 'Roaming') / 'Claude'
+    else:
+        claude_dir = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config') / 'Claude'
+    claude_desktop_file = claude_dir / 'claude_desktop_config.json'
     cmd_info = get_chromium_audit_command(project_dir, state_dir, output_dir)
 
     def update_mcp(data):
-        servers = data.setdefault('mcpServers', {})
+        servers = _mcp_servers(data)
         servers.pop(LEGACY_MCP_SERVER_NAME, None)
         servers[MCP_SERVER_NAME] = cmd_info
         return data
@@ -166,7 +189,7 @@ def install_cursor(project_dir: Path, state_dir: Path, output_dir: Path) -> dict
     cmd_info = get_chromium_audit_command(project_dir, state_dir, output_dir)
 
     def update_mcp(data):
-        servers = data.setdefault('mcpServers', {})
+        servers = _mcp_servers(data)
         servers.pop(LEGACY_MCP_SERVER_NAME, None)
         servers[MCP_SERVER_NAME] = cmd_info
         return data
@@ -198,7 +221,7 @@ def install_windsurf(project_dir: Path, state_dir: Path, output_dir: Path) -> di
     cmd_info = get_chromium_audit_command(project_dir, state_dir, output_dir)
 
     def update_mcp(data):
-        servers = data.setdefault('mcpServers', {})
+        servers = _mcp_servers(data)
         servers.pop(LEGACY_MCP_SERVER_NAME, None)
         servers[MCP_SERVER_NAME] = cmd_info
         return data
