@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import re
 import platform
 import threading
@@ -9,15 +10,7 @@ import time
 import uuid
 from contextlib import contextmanager
 
-try:
-    import fcntl as _fcntl
-
-    def _flock_ex(f): _fcntl.flock(f, _fcntl.LOCK_EX)
-    def _flock_un(f): _fcntl.flock(f, _fcntl.LOCK_UN)
-except ImportError:
-    # Windows: no fcntl; fall back to no-op (threading.RLock still guards single-process access)
-    def _flock_ex(f): pass
-    def _flock_un(f): pass
+from .locking import lock_exclusive as _flock_ex, unlock as _flock_un
 
 try:
     from PIL import Image as _PILImage, ImageDraw as _PILImageDraw
@@ -30,6 +23,7 @@ from . import __version__
 from .models import Action, AuditSpec, Finding
 from .report import compare, coverage_key, export
 from .storage import AuditError, clean_url, ensure_network_target, now, origin, sha256
+_log = logging.getLogger(__name__)
 
 # Console log levels that map to audit findings.
 _CONSOLE_SEVERITY = {
@@ -57,21 +51,38 @@ class Engine:
     def __init__(self, store, browser):
         self.store, self.browser = store, browser
         self.lock = threading.RLock()
+        self._run_locks: dict[str, threading.RLock] = {}
+
+    def _run_lock(self, run_id: str) -> threading.RLock:
+        with self.lock:
+            if run_id not in self._run_locks:
+                self._run_locks[run_id] = threading.RLock()
+            return self._run_locks[run_id]
 
     @contextmanager
-    def exclusive(self):
-        with self.lock, (self.store.state / 'engine.lock').open('a') as lockfile:
-            _flock_ex(lockfile)
-            try:
-                yield
-            finally:
-                _flock_un(lockfile)
+    def exclusive(self, run_id: str | None = None):
+        if run_id:
+            lock_path = self.store.state / 'runs' / f'{run_id}.lock'
+            lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with self._run_lock(run_id), lock_path.open('a') as lockfile:
+                _flock_ex(lockfile)
+                try:
+                    yield
+                finally:
+                    _flock_un(lockfile)
+        else:
+            with self.lock, (self.store.state / 'engine.lock').open('a') as lockfile:
+                _flock_ex(lockfile)
+                try:
+                    yield
+                finally:
+                    _flock_un(lockfile)
 
     @contextmanager
     def working(self, run_id, allow_blocked=False):
-        with self.exclusive():
+        with self.exclusive(run_id):
             run = self.store.load(run_id)
-            if self.store.active() != run_id or run['status'] not in ({'running', 'blocked'} if allow_blocked else {'running'}):
+            if not self.store.is_active(run_id) or run['status'] not in ({'running', 'blocked'} if allow_blocked else {'running'}):
                 raise AuditError('inactive_run', 'Run is not active; use audit_status(resume=true) for a blocked run')
             if run['active_seconds'] >= run['spec']['limits']['active_minutes'] * 60:
                 raise AuditError('time_limit', 'Active automation time limit reached; finish this run')
@@ -82,8 +93,10 @@ class Engine:
                 run['status'] = 'blocked'
                 run['limitations'].append(f'{e.code}: {e}')
                 run['events'].append({'at': now(), 'type': 'blocked', 'code': e.code, 'message': str(e)})
+                _log.warning('run blocked', extra={'run_id': run_id, 'code': e.code})
                 raise
             except Exception:
+                _log.exception('run failed unexpectedly', extra={'run_id': run_id})
                 run['status'] = 'blocked'
                 run['limitations'].append('Unexpected failure; inspect application state before resuming.')
                 raise
@@ -126,8 +139,6 @@ class Engine:
 
     def start(self, spec: AuditSpec, page_id: int | None = None):
         with self.exclusive():
-            if self.store.active():
-                raise AuditError('run_conflict', 'Finish the current run before starting another')
             ensure_network_target(spec.url, spec.allow_private_network)
             if spec.baseline_run_id:
                 baseline = self.store.load(spec.baseline_run_id)
@@ -172,18 +183,20 @@ class Engine:
                 self._visited(run, snap['url'])
             except Exception:
                 run['status'] = 'blocked'
+                _log.warning('run blocked during start', extra={'run_id': rid})
                 self.store.save(run)
-                self.store.set_active(rid)
+                self.store.add_active(rid)
                 raise AuditError('start_blocked', f'Run {rid} was created but page loading is blocked; inspect status and resume')
-            self.store.set_active(rid)
+            self.store.add_active(rid)
             self.store.save(run)
+            _log.info('run started', extra={'run_id': rid, 'origin': run['origin']})
             return {'run_id': rid, 'page_id': page_id, 'status': run['status'], 'output_directory': str(self.store.directory(rid))}
 
     def status(self, run_id, resume=False):
         with self.exclusive():
             run = self.store.load(run_id)
             if resume:
-                if self.store.active() != run_id or run['status'] != 'blocked':
+                if not self.store.is_active(run_id) or run['status'] != 'blocked':
                     raise AuditError('not_resumable', 'Only the active blocked run can be resumed')
                 self.browser.bridge.ensure()
                 self.browser.select(run['tab_id'], run['origin'],
@@ -1175,8 +1188,8 @@ class Engine:
     def finish(self, run_id, run_cleanup=True):
         with self.exclusive():
             run = self.store.load(run_id)
-            if self.store.active() != run_id:
-                raise AuditError('inactive_run', 'This run is not the active run')
+            if not self.store.is_active(run_id):
+                raise AuditError('inactive_run', 'This run is not an active run')
             # Cleanup is bounded by the declared list, independent of exploration limits.
             if run_cleanup:
                 for journey in run['spec']['journeys']:
@@ -1199,7 +1212,8 @@ class Engine:
             run['status'] = 'completed_with_limitations' if run['status'] == 'blocked' or run['cleanup_errors'] else 'completed'
             run['finished_at'] = now()
             self.store.save(run)
-            self.store.set_active(None)
+            self.store.remove_active(run_id)
+            _log.info('run finished', extra={'run_id': run_id, 'status': run['status']})
             paths = export(self.store, run)
             comparison = None
             if run['spec'].get('baseline_run_id'):
@@ -1218,39 +1232,92 @@ class Engine:
         with self.exclusive():
             return compare(self.store, self.store.load(before_id), self.store.load(after_id))
 
+    def _fetch_sitemap_doc(self, run, url: str):
+        js = f"""
+        (async () => {{
+            try {{
+                const res = await fetch({json.dumps(url)}, {{ method: 'GET', headers: {{ 'Accept': 'application/xml, text/xml, */*' }} }});
+                if (res.ok) {{
+                    const text = await res.text();
+                    return {{ ok: true, text: text.slice(0, 500000) }};
+                }}
+                return {{ ok: false, status: res.status }};
+            }} catch (e) {{
+                return {{ ok: false, error: String(e) }};
+            }}
+        }})()
+        """
+        try:
+            resp = self.browser.evaluate(run, js, timeout=8)
+        except Exception:
+            return None
+        if isinstance(resp, dict) and resp.get('ok') and resp.get('text'):
+            return resp['text']
+        return None
+
+    @staticmethod
+    def _path_too_deep(url: str, max_depth: int) -> bool:
+        return len([s for s in urlsplit(url).path.split('/') if s]) > max_depth
+
     def _fetch_sitemap(self, run, base_url: str) -> list[str]:
-        sitemap_paths = ['/sitemap.xml', '/sitemap_index.xml', '/sitemap']
-        found_urls = []
+        """BFS over sitemap documents with depth, fetch-count, origin and loop guards.
+
+        Truncation is appended to run['limitations'] (caller persists the run).
+        """
+        limits = run['spec']['limits']
+        max_depth = limits.get('sitemap_depth', 2)
+        max_fetches = limits.get('sitemap_fetches', 10)
+        max_path = limits.get('max_path_depth', 8)
         base_origin = origin(base_url)
-        for sm_path in sitemap_paths:
-            try:
-                target_sm = base_origin + sm_path
-                js = f"""
-                (async () => {{
-                    try {{
-                        const res = await fetch({json.dumps(target_sm)}, {{ method: 'GET', headers: {{ 'Accept': 'application/xml, text/xml, */*' }} }});
-                        if (res.ok) {{
-                            const text = await res.text();
-                            return {{ ok: true, text: text.slice(0, 500000) }};
-                        }}
-                        return {{ ok: false, status: res.status }};
-                    }} catch (e) {{
-                        return {{ ok: false, error: String(e) }};
-                    }}
-                }})()
-                """
-                resp = self.browser.evaluate(run, js, timeout=8)
-                if resp and resp.get('ok') and resp.get('text'):
-                    xml_text = resp['text']
-                    locs = re.findall(r'<loc>\s*(https?://[^<\s]+)\s*</loc>', xml_text, re.I)
+        junk = re.compile(r'logout|signout|delete|remove|unsubscribe|checkout|purchase|confirm|\.(png|jpg|jpeg|gif|svg|pdf|css|js|webp|ico|woff|woff2)$', re.I)
+        found_urls: list[str] = []
+        visited: set[str] = set()
+        fetches = 0
+        depth_skipped = 0
+        fetch_skipped = 0
+        deep_dropped = 0
+        for sm_path in ['/sitemap.xml', '/sitemap_index.xml', '/sitemap']:
+            queue = [(base_origin + sm_path, 0)]
+            while queue:
+                sm_url, depth = queue.pop(0)
+                if sm_url in visited:
+                    continue
+                if fetches >= max_fetches:
+                    fetch_skipped += 1
+                    continue
+                visited.add(sm_url)
+                fetches += 1
+                xml_text = self._fetch_sitemap_doc(run, sm_url)
+                if not xml_text:
+                    continue
+                locs = re.findall(r'<loc>\s*(https?://[^<\s]+)\s*</loc>', xml_text, re.I)
+                if re.search(r'<sitemapindex', xml_text, re.I):
                     for loc in locs:
-                        cleaned = clean_url(loc)
-                        if origin(cleaned) == base_origin and cleaned not in found_urls and not re.search(r'logout|signout|delete|remove|unsubscribe|checkout|purchase|confirm|\.(png|jpg|jpeg|gif|svg|pdf|css|js|webp|ico|woff|woff2)$', cleaned, re.I):
-                            found_urls.append(cleaned)
-                    if found_urls:
-                        break
-            except Exception:
-                continue
+                        child = clean_url(loc)
+                        if origin(child) != base_origin or child in visited:
+                            continue
+                        if depth >= max_depth:
+                            depth_skipped += 1
+                        else:
+                            queue.append((child, depth + 1))
+                    continue
+                for loc in locs:
+                    cleaned = clean_url(loc)
+                    if origin(cleaned) != base_origin or cleaned in found_urls or junk.search(cleaned):
+                        continue
+                    if self._path_too_deep(cleaned, max_path):
+                        deep_dropped += 1
+                        continue
+                    found_urls.append(cleaned)
+            if found_urls:
+                break
+        notes = run.setdefault('limitations', [])
+        if depth_skipped:
+            notes.append(f'Sitemap discovery truncated: depth limit {max_depth} reached ({depth_skipped} nested sitemaps not fetched)')
+        if fetch_skipped:
+            notes.append(f'Sitemap discovery truncated: fetch limit {max_fetches} reached ({fetch_skipped} sitemaps not fetched)')
+        if deep_dropped:
+            notes.append(f'Sitemap discovery dropped {deep_dropped} URLs deeper than {max_path} path segments')
         return found_urls[:500]
 
     def discover(self, spec):
@@ -1260,9 +1327,12 @@ class Engine:
         run = self.store.load(rid)
         if getattr(spec, 'crawl_sitemap', True):
             try:
+                before = len(run['limitations'])
                 for sm_url in self._fetch_sitemap(run, spec.url):
                     if sm_url not in queue and sm_url not in seen:
                         queue.append(sm_url)
+                if len(run['limitations']) != before:
+                    self.store.save(run)
             except Exception:
                 pass
         try:
@@ -1278,7 +1348,7 @@ class Engine:
                     link_url = link['url']
                     u = urlsplit(link_url)
                     if origin(link_url) == origin(spec.url) and u.scheme in {'http', 'https'} and not u.query and not re.search(r'logout|signout|delete|remove|unsubscribe|checkout|purchase|confirm|\.(png|jpg|jpeg|gif|svg|pdf|css|js|webp|ico|woff|woff2)$', u.path, re.I):
-                        if link_url not in seen and link_url not in queue:
+                        if link_url not in seen and link_url not in queue and not self._path_too_deep(link_url, spec.limits.max_path_depth):
                             queue.append(link_url)
                 for viewport in spec.viewports:
                     self.capture(rid, label='page', viewport=viewport)

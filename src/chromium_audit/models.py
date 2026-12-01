@@ -16,6 +16,9 @@ class Limits(Model):
     journeys: int = Field(default=3, ge=1, le=50)
     steps: int = Field(default=50, ge=1, le=2000)
     active_minutes: int = Field(default=15, ge=1, le=300)
+    sitemap_depth: int = Field(default=2, ge=0, le=5)
+    sitemap_fetches: int = Field(default=10, ge=1, le=50)
+    max_path_depth: int = Field(default=8, ge=1, le=32)
 
 
 class Action(Model):

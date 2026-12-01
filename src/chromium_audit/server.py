@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Literal
 
 from fastmcp import FastMCP
@@ -7,6 +8,8 @@ from fastmcp.exceptions import ToolError
 
 from .models import Action, AuditSpec, Finding
 from .storage import AuditError
+
+_log = logging.getLogger(__name__)
 
 
 def create_server(engine) -> FastMCP:
@@ -21,8 +24,10 @@ def create_server(engine) -> FastMCP:
         try:
             return fn(*args, **kwargs)
         except AuditError as e:
+            _log.warning('audit error returned to client', extra={'code': e.code, 'tool': getattr(fn, '__name__', 'unknown')})
             raise ToolError(f'{e.code}: {e}') from e
         except Exception as e:
+            _log.exception('unexpected error in tool', extra={'tool': getattr(fn, '__name__', 'unknown')})
             raise ToolError(f'internal_error: {type(e).__name__}: {e}') from e
 
     @mcp.tool(annotations={'readOnlyHint': True})

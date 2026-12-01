@@ -60,15 +60,21 @@ async function bridgeStatus() {
   }
 }
 
-let attachedTabId = null;
-let attachedOrigin = null;
-let attachedMainFrameId = null;
-let allowPrivateNetwork = false;
-let lastDialog = null;
-const net = new Map();       // requestId -> record
-const consoleLog = [];       // {level, text, ts}
+// sessions: tabId -> { origin, mainFrameId, allowPrivateNetwork, lastDialog, net, consoleLog }
+const sessions = new Map();
+const SESSIONS_KEY = 'auditSessions';
 const MAX_LOG = 500;
 const MAX_NETWORK_RECORDS = 1000;
+
+// Backward-compat: single-tab accessors used by send/attach/detach/events
+function activeSession() {
+  return sessions.size > 0 ? sessions.values().next().value : null;
+}
+function activeTabId() {
+  return sessions.size > 0 ? sessions.keys().next().value : null;
+}
+// Legacy globals pointing at the first session (kept for the keepAlive alarm check)
+Object.defineProperty(globalThis, 'attachedTabId', { get: () => activeTabId() });
 
 function isPrivateUrl(value) {
   const host = new URL(value).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
@@ -95,152 +101,188 @@ function post(path, payload) {
 // Keep the service worker alive while a tab is attached.
 chrome.alarms.create('keepAlive', { periodInMinutes: 1 / 3 }); // every 20s
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === 'keepAlive' && attachedTabId != null) {
+  if (alarm.name === 'keepAlive' && sessions.size > 0) {
     // A no-op that keeps the worker alive during active audits.
     chrome.storage.local.get('clientId');
   }
 });
 
 // ---------- CDP send ----------
-async function send(method, params = {}) {
-  if (attachedTabId == null) throw new Error('not attached to a tab');
+async function send(method, params = {}, tabId = null) {
+  const tid = tabId ?? activeTabId();
+  if (tid == null) throw new Error('not attached to a tab');
   const timeoutMs = 30000;
   return Promise.race([
-    chrome.debugger.sendCommand({ tabId: attachedTabId }, method, params),
+    chrome.debugger.sendCommand({ tabId: tid }, method, params),
     new Promise((_, reject) =>
       setTimeout(() => reject(new Error(`CDP ${method} timed out after ${timeoutMs}ms`)), timeoutMs)
     ),
   ]);
 }
 
-async function attach(tabId, expectedOrigin, allowPrivate = false) {
-  if (attachedTabId === tabId) {
-    if (attachedOrigin !== expectedOrigin) throw new Error('tab is already attached under a different origin policy');
-    if (!allowPrivateNetwork && !!allowPrivate) throw new Error('cannot escalate allowPrivateNetwork on an active session; detach first');
-    return { tabId, already: true };
+// Persist only non-sensitive metadata (one record per tabId); never net/console logs.
+// The snapshot is written from the in-memory Map so it always reflects current state.
+async function persistSessions() {
+  const snap = {};
+  for (const [tabId, s] of sessions) snap[tabId] = { tabId, origin: s.origin, allowPrivateNetwork: s.allowPrivateNetwork };
+  try { await chrome.storage.session.set({ [SESSIONS_KEY]: snap }); } catch (e) {}
+}
+
+async function enableDomains(tabId, session) {
+  await send('Runtime.enable', {}, tabId);
+  await send('Network.enable', { maxTotalBufferSize: 20000000, maxResourceBufferSize: 5000000 }, tabId);
+  await send('Page.enable', {}, tabId);
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] }, tabId);
+  const tree = await send('Page.getFrameTree', {}, tabId);
+  session.mainFrameId = tree.frameTree.frame.id;
+  await send('Log.enable', {}, tabId);
+  await send('DOM.enable', {}, tabId);
+}
+
+// After the MV3 worker is killed all in-memory state is gone. Rebuild each persisted
+// session whose tab and origin still match. Logs restart empty and are flagged restored.
+async function restoreSessions() {
+  let saved;
+  try { saved = (await chrome.storage.session.get(SESSIONS_KEY))[SESSIONS_KEY]; } catch (e) { return []; }
+  const restoredTabs = [];
+  for (const rec of Object.values(saved || {})) {
+    const tabId = rec && rec.tabId;
+    if (!Number.isInteger(tabId) || sessions.has(tabId)) continue;
+    try {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (!tab || !rec.origin || !/^https?:/i.test(tab.url || '') || new URL(tab.url).origin !== rec.origin)
+        throw new Error('tab gone or origin changed');
+      try {
+        await chrome.debugger.attach({ tabId }, '1.3');
+      } catch (e) {
+        if (!/already attached/i.test(String(e && e.message ? e.message : e))) throw e;
+      }
+      const session = { origin: rec.origin, mainFrameId: null, allowPrivateNetwork: !!rec.allowPrivateNetwork,
+        lastDialog: null, net: new Map(), consoleLog: [], restored: true, restoredAt: Date.now() };
+      sessions.set(tabId, session);
+      await enableDomains(tabId, session);
+      restoredTabs.push(tabId);
+    } catch (e) {
+      if (sessions.delete(tabId)) { try { await chrome.debugger.detach({ tabId }); } catch (e2) {} }
+    }
   }
-  if (attachedTabId != null) {
-    try { await chrome.debugger.detach({ tabId: attachedTabId }); } catch (e) {}
-    attachedTabId = null;
+  await persistSessions();  // drops records that failed to restore
+  return restoredTabs;
+}
+let restorePromise = null;
+function restoreOnce() { return restorePromise || (restorePromise = restoreSessions()); }
+
+async function attach(tabId, expectedOrigin, allowPrivate = false) {
+  const existing = sessions.get(tabId);
+  if (existing) {
+    if (existing.origin !== expectedOrigin) throw new Error('tab is already attached under a different origin policy');
+    if (!existing.allowPrivateNetwork && !!allowPrivate) throw new Error('cannot escalate allowPrivateNetwork on an active session; detach first');
+    return { tabId, already: true };
   }
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) throw new Error('no such tab: ' + tabId);
   if (!expectedOrigin) throw new Error('expectedOrigin is required');
   if (tab.url !== 'about:blank' && (!/^https?:/i.test(tab.url || '') || new URL(tab.url).origin !== expectedOrigin))
     throw new Error('cannot attach outside the approved origin');
-  attachedOrigin = expectedOrigin;
-  allowPrivateNetwork = !!allowPrivate;
   await chrome.debugger.attach({ tabId }, '1.3');
-  attachedTabId = tabId;
-  await send('Runtime.enable');
-  await send('Network.enable', { maxTotalBufferSize: 20000000, maxResourceBufferSize: 5000000 });
-  await send('Page.enable');
-  await send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] });
-  const tree = await send('Page.getFrameTree');
-  attachedMainFrameId = tree.frameTree.frame.id;
-  await send('Log.enable');
-  await send('DOM.enable');
+  const session = { origin: expectedOrigin, mainFrameId: null, allowPrivateNetwork: !!allowPrivate, lastDialog: null, net: new Map(), consoleLog: [] };
+  sessions.set(tabId, session);
+  await enableDomains(tabId, session);
+  await persistSessions();
   return { tabId, url: tab.url, title: tab.title };
 }
 
-async function detach() {
-  if (attachedTabId != null) {
-    try { await send('Fetch.disable'); } catch (e) {}
-    try { await chrome.debugger.detach({ tabId: attachedTabId }); } catch (e) {}
-    attachedTabId = null;
+async function detach(tabId = null) {
+  const tid = tabId ?? activeTabId();
+  if (tid != null) {
+    try { await send('Fetch.disable', {}, tid); } catch (e) {}
+    try { await chrome.debugger.detach({ tabId: tid }); } catch (e) {}
+    sessions.delete(tid);
+    await persistSessions();
   }
-  attachedOrigin = null;
-  attachedMainFrameId = null;
-  allowPrivateNetwork = false;
-  net.clear();
-  consoleLog.length = 0;
   return { detached: true };
 }
 
 // ---------- event capture ----------
 chrome.debugger.onEvent.addListener((source, method, params) => {
-  if (source.tabId !== attachedTabId) return;
+  const session = sessions.get(source.tabId);
+  if (!session) return;
+  const tabId = source.tabId;
   try {
     if (method === 'Network.requestWillBeSent') {
-      const r = net.get(params.requestId) || { requestId: params.requestId };
+      const r = session.net.get(params.requestId) || { requestId: params.requestId };
       r.url = params.request.url;
       r.method = params.request.method;
       r.type = params.type;
       // Request headers are deliberately not collected.
-      net.set(params.requestId, r);
-      while (net.size > MAX_NETWORK_RECORDS) net.delete(net.keys().next().value);
+      session.net.set(params.requestId, r);
+      while (session.net.size > MAX_NETWORK_RECORDS) session.net.delete(session.net.keys().next().value);
     } else if (method === 'Network.responseReceived') {
-      const r = net.get(params.requestId) || { requestId: params.requestId };
+      const r = session.net.get(params.requestId) || { requestId: params.requestId };
       r.status = params.response.status;
       r.mimeType = params.response.mimeType;
       if (!r.url) r.url = params.response.url;
-      net.set(params.requestId, r);
+      session.net.set(params.requestId, r);
     } else if (method === 'Network.loadingFinished') {
-      const r = net.get(params.requestId);
+      const r = session.net.get(params.requestId);
       if (r) { r.finished = true; r.encodedBytes = params.encodedDataLength; }
     } else if (method === 'Network.loadingFailed') {
-      const r = net.get(params.requestId);
+      const r = session.net.get(params.requestId);
       if (r) { r.failed = params.errorText; }
     } else if (method === 'Runtime.consoleAPICalled') {
       const text = (params.args || [])
         .map((a) => (a.value !== undefined ? String(a.value) : (a.description || a.type)))
         .join(' ');
-      push({ level: params.type, text, ts: Date.now() });
+      pushTo(session, { level: params.type, text, ts: Date.now() });
     } else if (method === 'Log.entryAdded') {
-      push({ level: params.entry.level || 'log', text: params.entry.text, url: params.entry.url, ts: Date.now() });
+      pushTo(session, { level: params.entry.level || 'log', text: params.entry.text, url: params.entry.url, ts: Date.now() });
     } else if (method === 'Page.javascriptDialogOpening') {
-      lastDialog = {
+      session.lastDialog = {
         type: params.type,
         message: params.message,
         defaultPrompt: params.defaultPrompt || '',
         url: params.url,
       };
     } else if (method === 'Fetch.requestPaused') {
-      const topDocument = params.resourceType === 'Document' && params.frameId === attachedMainFrameId;
+      const topDocument = params.resourceType === 'Document' && params.frameId === session.mainFrameId;
       if (topDocument) {
         let allowed = false;
         try {
           const target = new URL(params.request.url);
-          allowed = target.origin === attachedOrigin && (allowPrivateNetwork || !isPrivateUrl(target.href));
+          allowed = target.origin === session.origin && (session.allowPrivateNetwork || !isPrivateUrl(target.href));
         } catch (e) {}
         if (!allowed) {
-          void send('Fetch.failRequest', { requestId: params.requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+          void send('Fetch.failRequest', { requestId: params.requestId, errorReason: 'BlockedByClient' }, tabId).catch(() => {});
           return;
         }
       }
-      void send('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
+      void send('Fetch.continueRequest', { requestId: params.requestId }, tabId).catch(() => {});
     }
   } catch (e) {}
 });
 
-function push(entry) {
-  consoleLog.push(entry);
-  if (consoleLog.length > MAX_LOG) consoleLog.splice(0, consoleLog.length - MAX_LOG);
+function pushTo(session, entry) {
+  session.consoleLog.push(entry);
+  if (session.consoleLog.length > MAX_LOG) session.consoleLog.splice(0, session.consoleLog.length - MAX_LOG);
 }
 
-chrome.debugger.onDetach.addListener((source, reason) => {
-  if (source.tabId === attachedTabId) {
-    attachedTabId = null;
-    attachedOrigin = null;
-    attachedMainFrameId = null;
-    allowPrivateNetwork = false;
-    net.clear();
-    consoleLog.length = 0;
-  }
+chrome.debugger.onDetach.addListener((source) => {
+  sessions.delete(source.tabId);
+  restoreOnce().then(persistSessions);  // wait so a pre-restore snapshot cannot wipe other tabs
 });
 
 // ---------- helpers ----------
-async function evaluate(expression, awaitPromise = false) {
-  const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise });
+async function evaluate(expression, awaitPromise = false, tabId = null) {
+  const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise }, tabId);
   if (r.exceptionDetails) {
     throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || 'evaluate failed');
   }
   return r.result?.value;
 }
 
-async function summarizeA11y() {
+async function summarizeA11y(tabId = null) {
   // Compact, agent-friendly element map: role + name + backendNodeId, no layout noise.
-  const { nodes } = await send('Accessibility.getFullAXTree');
+  const { nodes } = await send('Accessibility.getFullAXTree', {}, tabId);
   return nodes
     .filter((n) => !n.ignored && n.role && n.name && n.name.value && n.backendDOMNodeId)
     .map((n) => ({ role: n.role.value, name: String(n.name.value).slice(0, 120), backendNodeId: n.backendDOMNodeId }))
@@ -250,19 +292,22 @@ async function summarizeA11y() {
 // ---------- command dispatch ----------
 async function run(cmd) {
   if (Date.now() > cmd.expiresAt) throw new Error('Command expired before execution');
-  if (cmd.tabId != null && !['attach', 'activate_tab', 'close_tab'].includes(cmd.type) && attachedTabId !== cmd.tabId) throw new Error('Wrong attached tab; select the intended page explicitly');
+  const tid = cmd.tabId != null ? cmd.tabId : activeTabId();
+  const session = tid != null ? sessions.get(tid) : null;
+  if (tid != null && !['attach', 'activate_tab', 'close_tab'].includes(cmd.type) && !session) throw new Error('Wrong attached tab; select the intended page explicitly');
   if (cmd.type === 'navigate') {
     if (!cmd.expectedOrigin) throw new Error('expectedOrigin is required for navigate commands');
     const target = new URL(cmd.url);
     if (target.origin !== cmd.expectedOrigin || (!cmd.allowPrivateNetwork && isPrivateUrl(target.href)))
       throw new Error('Navigation is outside the approved origin or network scope');
   } else if (cmd.expectedOrigin && cmd.type !== 'attach') {
-    const tab = await chrome.tabs.get(cmd.tabId);
+    const tab = await chrome.tabs.get(tid);
     if (new URL(tab.url).origin !== cmd.expectedOrigin) throw new Error('Page left audit origin; sign in manually or select an in-scope page');
   }
   switch (cmd.type) {
     case 'status':
-      return { attachedTabId, network: net.size, console: consoleLog.length };
+      return { attachedTabId: activeTabId(), activeSessions: sessions.size, network: session ? session.net.size : 0, console: session ? session.consoleLog.length : 0,
+        restored: !!(session && session.restored), restoredAt: session && session.restoredAt || null };
 
     case 'list_tabs': {
       const tabs = await chrome.tabs.query({});
@@ -272,12 +317,9 @@ async function run(cmd) {
     }
 
     case 'attach': {
-      const tabId = cmd.tabId;
-      if (!Number.isInteger(tabId)) throw new Error('Explicit tabId required');
-      net.clear();
-      consoleLog.length = 0;
-      lastDialog = null;
-      return attach(tabId, cmd.expectedOrigin, cmd.allowPrivateNetwork);
+      const attachTabId = cmd.tabId;
+      if (!Number.isInteger(attachTabId)) throw new Error('Explicit tabId required');
+      return attach(attachTabId, cmd.expectedOrigin, cmd.allowPrivateNetwork);
     }
 
     case 'create_tab': {
@@ -286,69 +328,70 @@ async function run(cmd) {
     }
 
     case 'close_tab': {
-      await chrome.tabs.remove(cmd.tabId);
-      if (attachedTabId === cmd.tabId) await detach();
-      return { closed: cmd.tabId };
+      await chrome.tabs.remove(tid);
+      if (sessions.has(tid)) await detach(tid);
+      return { closed: tid };
     }
 
     case 'activate_tab': {
-      const tab = await chrome.tabs.get(cmd.tabId);
-      await chrome.tabs.update(cmd.tabId, { active: true });
+      const tab = await chrome.tabs.get(tid);
+      await chrome.tabs.update(tid, { active: true });
       if (tab.windowId != null) await chrome.windows.update(tab.windowId, { focused: true });
-      return { tabId: cmd.tabId, url: tab.url, title: tab.title };
+      return { tabId: tid, url: tab.url, title: tab.title };
     }
 
     case 'dialog': {
       await send('Page.handleJavaScriptDialog', {
         accept: cmd.accept !== false,
         ...(cmd.promptText != null ? { promptText: cmd.promptText } : {}),
-      });
-      lastDialog = null;
+      }, tid);
+      if (session) session.lastDialog = null;
       return { handled: true };
     }
 
     case 'last_dialog':
-      return { dialog: lastDialog };
+      return { dialog: session ? session.lastDialog : null };
 
     case 'detach':
-      return detach();
+      return detach(tid);
 
     case 'eval':
-      return { value: await evaluate(cmd.expression, !!cmd.awaitPromise) };
+      return { value: await evaluate(cmd.expression, !!cmd.awaitPromise, tid) };
 
     case 'cdp':
-      return { result: await send(cmd.method, cmd.params || {}) };
+      return { result: await send(cmd.method, cmd.params || {}, tid) };
 
     case 'navigate': {
-      const r = await send('Page.navigate', { url: cmd.url });
+      const r = await send('Page.navigate', { url: cmd.url }, tid);
       if (r.errorText) throw new Error('Navigation failed: ' + r.errorText);
       return { frameId: r.frameId };
     }
 
     case 'snapshot':
-      return { elements: await summarizeA11y() };
+      return { elements: await summarizeA11y(tid) };
 
     case 'click': {
       const sel = cmd.selector;
       const expr = `(function(){var el=document.querySelector(${JSON.stringify(sel)});if(!el)throw new Error('not found: '+${JSON.stringify(sel)});el.scrollIntoView({block:'center'});el.click();return {tag:el.tagName,text:(el.innerText||'').slice(0,80)};})()`;
-      return { clicked: await evaluate(expr) };
+      return { clicked: await evaluate(expr, false, tid) };
     }
 
     case 'click_text': {
       const t = cmd.text;
       const expr = `(function(){var t=${JSON.stringify(t)};var all=[...document.querySelectorAll('button,[role=button],a,input[type=submit],li,span,div')];var el=all.find(e=>((e.innerText||e.value||'').trim()===t)&&e.offsetParent!==null)||all.find(e=>((e.innerText||'').trim().toLowerCase()===t.toLowerCase())&&e.offsetParent!==null);if(!el)throw new Error('no visible element with text: '+t);el.scrollIntoView({block:'center'});el.click();return {tag:el.tagName,text:(el.innerText||'').slice(0,80)};})()`;
-      return { clicked: await evaluate(expr) };
+      return { clicked: await evaluate(expr, false, tid) };
     }
 
     case 'fill': {
       const sel = cmd.selector, val = cmd.value;
       const expr = `(function(){var el=document.querySelector(${JSON.stringify(sel)});if(!el)throw new Error('not found: '+${JSON.stringify(sel)});el.focus();var proto=el.tagName==='TEXTAREA'?window.HTMLTextAreaElement.prototype:window.HTMLInputElement.prototype;var setter=Object.getOwnPropertyDescriptor(proto,'value').set;setter.call(el,${JSON.stringify(val)});el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));return el.value;})()`;
-      return { value: await evaluate(expr) };
+      return { value: await evaluate(expr, false, tid) };
     }
 
     case 'network': {
       const limit = cmd.limit || 50;
-      const rows = [...net.values()]
+      const netMap = session ? session.net : new Map();
+      const rows = [...netMap.values()]
         .filter((r) => (cmd.filter ? (r.url || '').includes(cmd.filter) : true))
         .slice(-limit)
         .map((r) => ({
@@ -360,17 +403,19 @@ async function run(cmd) {
     }
 
     case 'body': {
-      const r = await send('Network.getResponseBody', { requestId: cmd.requestId });
+      const r = await send('Network.getResponseBody', { requestId: cmd.requestId }, tid);
       const raw = r.base64Encoded ? atob(r.body) : r.body;
       const max = cmd.max || 4000;
       return { base64Encoded: !!r.base64Encoded, length: raw.length, body: raw.slice(0, max) };
     }
 
-    case 'console':
-      return { entries: consoleLog.slice(-(cmd.limit || 100)) };
+    case 'console': {
+      const log = session ? session.consoleLog : [];
+      return { entries: log.slice(-(cmd.limit || 100)) };
+    }
 
     case 'shot': {
-      const r = await send('Page.captureScreenshot', { format: cmd.format || 'png' });
+      const r = await send('Page.captureScreenshot', { format: cmd.format || 'png' }, tid);
       return { format: cmd.format || 'png', base64: r.data };
     }
 
@@ -391,6 +436,7 @@ async function pollLoop() {
   polling = true;
   console.log('[Chromium Audit Bridge] pollLoop started');
   try {
+    await restoreOnce();
     for (;;) {
       let cmd = null;
       try {
@@ -431,7 +477,12 @@ async function pollLoop() {
       console.log('[Chromium Audit Bridge] Executing command:', cmd.type);
       let out;
       try {
-        out = { id: cmd.id, ok: true, result: await run(cmd) };
+        let result = await run(cmd);
+        // Tell the toolkit that logs before restoredAt are incomplete.
+        const cur = cmd.tabId != null ? sessions.get(cmd.tabId) : null;
+        if (cur && cur.restored && result && typeof result === 'object' && !Array.isArray(result) && result.restored === undefined)
+          result = { ...result, restored: true, restoredAt: cur.restoredAt };
+        out = { id: cmd.id, ok: true, result };
         console.log('[Chromium Audit Bridge] Command success:', cmd.type);
       } catch (e) {
         console.error('[Chromium Audit Bridge] Command error:', cmd.type, e && e.name ? e.name : 'Error');
@@ -490,4 +541,6 @@ chrome.windows.onFocusChanged.addListener(() => wake());
 chrome.runtime.onStartup.addListener(() => wake());
 chrome.runtime.onInstalled.addListener(() => wake());
 
-wake();
+if (!globalThis.__AUDIT_TEST__) wake();
+
+export { restoreSessions, run, sessions, SESSIONS_KEY };
