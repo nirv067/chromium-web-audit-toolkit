@@ -170,7 +170,7 @@ class Engine:
                 self.store.save(run)
             except Exception:
                 try:
-                    self.browser.bridge.call({'type': 'detach'})
+                    self.browser.bridge.call({'type': 'detach', 'tabId': page_id})
                 except Exception:
                     pass
                 raise
