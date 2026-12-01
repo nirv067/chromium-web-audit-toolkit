@@ -65,6 +65,9 @@ let attachedOrigin = null;
 let attachedMainFrameId = null;
 let allowPrivateNetwork = false;
 let lastDialog = null;
+let restored = false;        // true when this session was rebuilt after a worker restart
+let restoredAt = null;       // ms epoch; net/console logs before this are incomplete
+const SESSION_KEY = 'auditSession';
 const net = new Map();       // requestId -> record
 const consoleLog = [];       // {level, text, ts}
 const MAX_LOG = 500;
@@ -113,6 +116,63 @@ async function send(method, params = {}) {
   ]);
 }
 
+// Only non-sensitive session metadata is persisted: never net/console logs.
+async function persistSession() {
+  try {
+    await chrome.storage.session.set({[SESSION_KEY]: {tabId: attachedTabId, origin: attachedOrigin, allowPrivateNetwork}});
+  } catch (e) {}
+}
+function forgetSession() {
+  try { return Promise.resolve(chrome.storage.session.remove(SESSION_KEY)).catch(() => {}); } catch (e) { return Promise.resolve(); }
+}
+
+async function enableDomains() {
+  await send('Runtime.enable');
+  await send('Network.enable', { maxTotalBufferSize: 20000000, maxResourceBufferSize: 5000000 });
+  await send('Page.enable');
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] });
+  const tree = await send('Page.getFrameTree');
+  attachedMainFrameId = tree.frameTree.frame.id;
+  await send('Log.enable');
+  await send('DOM.enable');
+}
+
+// After the MV3 worker is killed all in-memory state is gone. Rebuild the session from
+// the persisted metadata if the tab and its origin are unchanged. Logs restart empty.
+async function restoreSession() {
+  if (attachedTabId != null) return null;
+  let saved;
+  try { saved = (await chrome.storage.session.get(SESSION_KEY))[SESSION_KEY]; } catch (e) { return null; }
+  if (!saved) return null;
+  try {
+    const tab = await chrome.tabs.get(saved.tabId).catch(() => null);
+    if (!tab || !saved.origin || !/^https?:/i.test(tab.url || '') || new URL(tab.url).origin !== saved.origin)
+      throw new Error('tab gone or origin changed');
+    try {
+      await chrome.debugger.attach({ tabId: saved.tabId }, '1.3');
+    } catch (e) {
+      if (!/already attached/i.test(String(e && e.message ? e.message : e))) throw e;
+    }
+    attachedTabId = saved.tabId;
+    attachedOrigin = saved.origin;
+    allowPrivateNetwork = !!saved.allowPrivateNetwork;
+    net.clear();
+    consoleLog.length = 0;
+    lastDialog = null;
+    await enableDomains();
+    restored = true;
+    restoredAt = Date.now();
+    return { tabId: attachedTabId, restoredAt };
+  } catch (e) {
+    if (attachedTabId != null) { try { await chrome.debugger.detach({ tabId: attachedTabId }); } catch (e2) {} }
+    attachedTabId = null; attachedOrigin = null; attachedMainFrameId = null; allowPrivateNetwork = false;
+    await forgetSession();
+    return null;
+  }
+}
+let restorePromise = null;
+function restoreOnce() { return restorePromise || (restorePromise = restoreSession()); }
+
 async function attach(tabId, expectedOrigin, allowPrivate = false) {
   if (attachedTabId === tabId) {
     if (attachedOrigin !== expectedOrigin) throw new Error('tab is already attached under a different origin policy');
@@ -132,14 +192,10 @@ async function attach(tabId, expectedOrigin, allowPrivate = false) {
   allowPrivateNetwork = !!allowPrivate;
   await chrome.debugger.attach({ tabId }, '1.3');
   attachedTabId = tabId;
-  await send('Runtime.enable');
-  await send('Network.enable', { maxTotalBufferSize: 20000000, maxResourceBufferSize: 5000000 });
-  await send('Page.enable');
-  await send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] });
-  const tree = await send('Page.getFrameTree');
-  attachedMainFrameId = tree.frameTree.frame.id;
-  await send('Log.enable');
-  await send('DOM.enable');
+  restored = false;
+  restoredAt = null;
+  await enableDomains();
+  await persistSession();
   return { tabId, url: tab.url, title: tab.title };
 }
 
@@ -152,8 +208,11 @@ async function detach() {
   attachedOrigin = null;
   attachedMainFrameId = null;
   allowPrivateNetwork = false;
+  restored = false;
+  restoredAt = null;
   net.clear();
   consoleLog.length = 0;
+  await forgetSession();
   return { detached: true };
 }
 
@@ -224,8 +283,11 @@ chrome.debugger.onDetach.addListener((source, reason) => {
     attachedOrigin = null;
     attachedMainFrameId = null;
     allowPrivateNetwork = false;
+    restored = false;
+    restoredAt = null;
     net.clear();
     consoleLog.length = 0;
+    forgetSession();
   }
 });
 
@@ -262,7 +324,7 @@ async function run(cmd) {
   }
   switch (cmd.type) {
     case 'status':
-      return { attachedTabId, network: net.size, console: consoleLog.length };
+      return { attachedTabId, network: net.size, console: consoleLog.length, restored, restoredAt };
 
     case 'list_tabs': {
       const tabs = await chrome.tabs.query({});
@@ -391,6 +453,7 @@ async function pollLoop() {
   polling = true;
   console.log('[Chromium Audit Bridge] pollLoop started');
   try {
+    await restoreOnce();
     for (;;) {
       let cmd = null;
       try {
@@ -431,7 +494,11 @@ async function pollLoop() {
       console.log('[Chromium Audit Bridge] Executing command:', cmd.type);
       let out;
       try {
-        out = { id: cmd.id, ok: true, result: await run(cmd) };
+        let result = await run(cmd);
+        // Tell the toolkit that logs before restoredAt are incomplete.
+        if (restored && attachedTabId != null && result && typeof result === 'object' && !Array.isArray(result) && result.restored === undefined)
+          result = { ...result, restored, restoredAt };
+        out = { id: cmd.id, ok: true, result };
         console.log('[Chromium Audit Bridge] Command success:', cmd.type);
       } catch (e) {
         console.error('[Chromium Audit Bridge] Command error:', cmd.type, e && e.name ? e.name : 'Error');
@@ -490,4 +557,6 @@ chrome.windows.onFocusChanged.addListener(() => wake());
 chrome.runtime.onStartup.addListener(() => wake());
 chrome.runtime.onInstalled.addListener(() => wake());
 
-wake();
+if (!globalThis.__AUDIT_TEST__) wake();
+
+export { restoreSession, persistSession, detach, run, SESSION_KEY };
