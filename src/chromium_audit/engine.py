@@ -62,6 +62,8 @@ class Engine:
     @contextmanager
     def exclusive(self, run_id: str | None = None):
         if run_id:
+            if not re.fullmatch(r'[0-9a-f]{32}', str(run_id)):
+                raise AuditError('invalid_run_id', 'Run ID must be a 32-character hexadecimal identifier')
             lock_path = self.store.state / 'runs' / f'{run_id}.lock'
             lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             with self._run_lock(run_id), lock_path.open('a') as lockfile:
@@ -193,7 +195,8 @@ class Engine:
             return {'run_id': rid, 'page_id': page_id, 'status': run['status'], 'output_directory': str(self.store.directory(rid))}
 
     def status(self, run_id, resume=False):
-        with self.exclusive():
+        # Resume mutates the run, so it must serialize with working() on the per-run lock.
+        with self.exclusive(run_id if resume else None):
             run = self.store.load(run_id)
             if resume:
                 if not self.store.is_active(run_id) or run['status'] != 'blocked':
@@ -417,9 +420,10 @@ class Engine:
                         target_info = {}
                     if (target_info.get('inForm') or target_info.get('submit')) and not mutating:
                         raise AuditError('cleanup_required', 'Actions on form controls require a mutating journey with cleanup')
-            if run['steps'] >= run['spec']['limits']['steps'] and phase != 'cleanup':
+            declared_cleanup = declared and phase == 'cleanup'
+            if run['steps'] >= run['spec']['limits']['steps'] and not declared_cleanup:
                 raise AuditError('step_limit', 'Interaction limit reached; cleanup and finish remain available')
-            if action.action == 'navigate' and phase != 'cleanup' and clean_url(action.target) not in run['visited'] and len(run['visited']) >= run['spec']['limits']['pages']:
+            if action.action == 'navigate' and not declared_cleanup and clean_url(action.target) not in run['visited'] and len(run['visited']) >= run['spec']['limits']['pages']:
                 raise AuditError('page_limit', 'Page exploration limit reached before navigation')
             # Mark attempted effects before dispatch. An uncertain action cannot be replayed automatically.
             if cursor:
@@ -500,10 +504,10 @@ class Engine:
                     if not passed:
                         self._finding(run, Finding(title=f"Journey assertion failed: {assertion['id']}",
                             description=journey['title'], claim_type='observation', severity='high', confidence='high',
-                            evidence_ids=[e['id'], result['screenshot']['id']], expected_result=f'{kind}: {expected}',
+                            evidence_ids=[e['id'], result['screenshot']['id']], expected_result=f'{kind}: {expected}'[:2000],
                             actual_result='Declared assertion was not satisfied', recommendation='Reproduce and repair the failed user journey.',
                             check_key=key, journey_id=journey_id, selector=expected if kind.startswith('element_') else '',
-                            reproduction_steps=[f"{s['action']}: {s['target']}" for s in journey['steps']], verification_status='observed'))
+                            reproduction_steps=[f"{s['action']}: {s['target']}" for s in journey['steps']][:50], verification_status='observed'))
             return result
 
     def accessibility(self, run_id, label='page'):
@@ -1013,6 +1017,19 @@ class Engine:
     # B4 — Annotated screenshots
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _css_selector(selector: str) -> str:
+        """Accessibility findings store axe targets as a JSON list; use the plain-string target."""
+        if selector.startswith('['):
+            try:
+                parsed = json.loads(selector)
+            except ValueError:
+                return selector
+            if isinstance(parsed, list):
+                # A nested (frame/shadow) target cannot be resolved with one querySelector.
+                return parsed[0] if len(parsed) == 1 and isinstance(parsed[0], str) else ''
+        return selector
+
     def annotate_screenshot(self, run_id, screenshot_evidence_id: str | None = None):
         """Draw bounding boxes and severity tags on screenshot evidence for findings with selectors."""
         if not _PIL_AVAILABLE:
@@ -1051,7 +1068,8 @@ class Engine:
             annotated_count = 0
             for f in findings:
                 selector = f['selector']
-                bounds = self.browser.element_bounds(run, selector)
+                selector = self._css_selector(selector)
+                bounds = self.browser.element_bounds(run, selector) if selector else None
                 if not bounds or bounds['width'] == 0 or bounds['height'] == 0:
                     continue
 
@@ -1186,7 +1204,7 @@ class Engine:
             return self.store.history(target, last_n)
 
     def finish(self, run_id, run_cleanup=True):
-        with self.exclusive():
+        with self.exclusive(run_id):
             run = self.store.load(run_id)
             if not self.store.is_active(run_id):
                 raise AuditError('inactive_run', 'This run is not an active run')
@@ -1225,7 +1243,7 @@ class Engine:
             return export(self.store, self.store.load(run_id))
 
     def purge(self, run_id):
-        with self.exclusive():
+        with self.exclusive(run_id):
             return self.store.purge(run_id)
 
     def compare(self, before_id, after_id):
