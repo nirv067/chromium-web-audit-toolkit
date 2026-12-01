@@ -9,15 +9,7 @@ import time
 import uuid
 from contextlib import contextmanager
 
-try:
-    import fcntl as _fcntl
-
-    def _flock_ex(f): _fcntl.flock(f, _fcntl.LOCK_EX)
-    def _flock_un(f): _fcntl.flock(f, _fcntl.LOCK_UN)
-except ImportError:
-    # Windows: no fcntl; fall back to no-op (threading.RLock still guards single-process access)
-    def _flock_ex(f): pass
-    def _flock_un(f): pass
+from .locking import lock_exclusive as _flock_ex, unlock as _flock_un
 
 try:
     from PIL import Image as _PILImage, ImageDraw as _PILImageDraw
