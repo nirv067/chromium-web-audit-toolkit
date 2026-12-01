@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import time
 from pathlib import Path
@@ -9,15 +10,22 @@ from pathlib import Path
 from .bridge import BridgeClient, make_server
 from .browser import Browser
 from .engine import Engine
+from .logging_setup import configure_logging
 from .models import AuditSpec
 from .server import create_server
 from .storage import AuditError, Store, clean_url, ensure_network_target
+
+_log = logging.getLogger(__name__)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Local Chromium browser audits and evidence-led Data-Information-Analysis reports')
     parser.add_argument('--state-dir', type=Path, default=Path(os.environ.get('CHROMIUM_AUDIT_STATE_DIR', 'work/chromium-audit-state')))
     parser.add_argument('--output-dir', type=Path, default=Path(os.environ.get('CHROMIUM_AUDIT_OUTPUT_DIR', 'outputs/audits')))
+    parser.add_argument('--log-level', choices=['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'], type=str.upper,
+                        help='Log level on stderr (default: env CHROMIUM_AUDIT_LOG_LEVEL or WARNING)')
+    parser.add_argument('--log-format', choices=['text', 'json'],
+                        help='Log format on stderr (default: env CHROMIUM_AUDIT_LOG_FORMAT or text)')
     sub = parser.add_subparsers(dest='command', required=True)
     for command in ['setup', 'bridge', 'serve']:
         sub.add_parser(command)
@@ -65,6 +73,7 @@ def main(argv=None):
     comp.add_argument('before')
     comp.add_argument('after')
     args = parser.parse_args(argv)
+    configure_logging(args.log_level, args.log_format == 'json')
     store = Store(args.state_dir, args.output_dir)
     bridge = BridgeClient(store.config['token'], store.config['port'])
     engine = Engine(store, Browser(bridge))
@@ -174,9 +183,11 @@ def main(argv=None):
     except KeyboardInterrupt:
         return 130
     except (AuditError, ValueError, OSError) as e:
+        _log.warning('command failed', extra={'command': args.command, 'code': getattr(e, 'code', 'invalid_input')})
         print(json.dumps({'error': True, 'code': getattr(e, 'code', 'invalid_input'), 'message': str(e)}))
         return 1
     except Exception as e:
+        _log.exception('unexpected error', extra={'command': args.command})
         print(json.dumps({'error': True, 'code': 'internal_error', 'message': f'Unexpected {type(e).__name__}; inspect the saved run before retrying. No action was replayed.'}))
         return 1
 

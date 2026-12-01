@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import re
 import platform
 import threading
@@ -30,6 +31,7 @@ from . import __version__
 from .models import Action, AuditSpec, Finding
 from .report import compare, coverage_key, export
 from .storage import AuditError, clean_url, ensure_network_target, now, origin, sha256
+_log = logging.getLogger(__name__)
 
 # Console log levels that map to audit findings.
 _CONSOLE_SEVERITY = {
@@ -82,8 +84,10 @@ class Engine:
                 run['status'] = 'blocked'
                 run['limitations'].append(f'{e.code}: {e}')
                 run['events'].append({'at': now(), 'type': 'blocked', 'code': e.code, 'message': str(e)})
+                _log.warning('run blocked', extra={'run_id': run_id, 'code': e.code})
                 raise
             except Exception:
+                _log.exception('run failed unexpectedly', extra={'run_id': run_id})
                 run['status'] = 'blocked'
                 run['limitations'].append('Unexpected failure; inspect application state before resuming.')
                 raise
@@ -172,11 +176,13 @@ class Engine:
                 self._visited(run, snap['url'])
             except Exception:
                 run['status'] = 'blocked'
+                _log.warning('run blocked during start', extra={'run_id': rid})
                 self.store.save(run)
                 self.store.set_active(rid)
                 raise AuditError('start_blocked', f'Run {rid} was created but page loading is blocked; inspect status and resume')
             self.store.set_active(rid)
             self.store.save(run)
+            _log.info('run started', extra={'run_id': rid, 'origin': run['origin']})
             return {'run_id': rid, 'page_id': page_id, 'status': run['status'], 'output_directory': str(self.store.directory(rid))}
 
     def status(self, run_id, resume=False):
@@ -1200,6 +1206,7 @@ class Engine:
             run['finished_at'] = now()
             self.store.save(run)
             self.store.set_active(None)
+            _log.info('run finished', extra={'run_id': run_id, 'status': run['status']})
             paths = export(self.store, run)
             comparison = None
             if run['spec'].get('baseline_run_id'):
