@@ -111,7 +111,13 @@ class Browser:
         network = self.call(run, {'type': 'network', 'limit': 50})
         for row in network.get('requests', []):
             row['url'] = clean_url(row['url'])
-        return {'network': network, 'console': self.call(run, {'type': 'console', 'limit': 100}),
+        console = self.call(run, {'type': 'console', 'limit': 100})
+        if network.get('restored') or console.get('restored'):
+            note = ('Browser extension restarted mid-audit; network and console evidence recorded before '
+                    'the restart is incomplete.')
+            if note not in run.setdefault('limitations', []):
+                run['limitations'].append(note)
+        return {'network': network, 'console': console,
                 'scope': 'Selected tab since debugger attachment; no request headers, cookies or response bodies collected'}
 
     def wait_ready(self, run, timeout=10):

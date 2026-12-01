@@ -62,6 +62,7 @@ async function bridgeStatus() {
 
 // sessions: tabId -> { origin, mainFrameId, allowPrivateNetwork, lastDialog, net, consoleLog }
 const sessions = new Map();
+const SESSIONS_KEY = 'auditSessions';
 const MAX_LOG = 500;
 const MAX_NETWORK_RECORDS = 1000;
 
@@ -119,6 +120,58 @@ async function send(method, params = {}, tabId = null) {
   ]);
 }
 
+// Persist only non-sensitive metadata (one record per tabId); never net/console logs.
+// The snapshot is written from the in-memory Map so it always reflects current state.
+async function persistSessions() {
+  const snap = {};
+  for (const [tabId, s] of sessions) snap[tabId] = { tabId, origin: s.origin, allowPrivateNetwork: s.allowPrivateNetwork };
+  try { await chrome.storage.session.set({ [SESSIONS_KEY]: snap }); } catch (e) {}
+}
+
+async function enableDomains(tabId, session) {
+  await send('Runtime.enable', {}, tabId);
+  await send('Network.enable', { maxTotalBufferSize: 20000000, maxResourceBufferSize: 5000000 }, tabId);
+  await send('Page.enable', {}, tabId);
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] }, tabId);
+  const tree = await send('Page.getFrameTree', {}, tabId);
+  session.mainFrameId = tree.frameTree.frame.id;
+  await send('Log.enable', {}, tabId);
+  await send('DOM.enable', {}, tabId);
+}
+
+// After the MV3 worker is killed all in-memory state is gone. Rebuild each persisted
+// session whose tab and origin still match. Logs restart empty and are flagged restored.
+async function restoreSessions() {
+  let saved;
+  try { saved = (await chrome.storage.session.get(SESSIONS_KEY))[SESSIONS_KEY]; } catch (e) { return []; }
+  const restoredTabs = [];
+  for (const rec of Object.values(saved || {})) {
+    const tabId = rec && rec.tabId;
+    if (!Number.isInteger(tabId) || sessions.has(tabId)) continue;
+    try {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (!tab || !rec.origin || !/^https?:/i.test(tab.url || '') || new URL(tab.url).origin !== rec.origin)
+        throw new Error('tab gone or origin changed');
+      try {
+        await chrome.debugger.attach({ tabId }, '1.3');
+      } catch (e) {
+        if (!/already attached/i.test(String(e && e.message ? e.message : e))) throw e;
+      }
+      const session = { origin: rec.origin, mainFrameId: null, allowPrivateNetwork: !!rec.allowPrivateNetwork,
+        lastDialog: null, net: new Map(), consoleLog: [], restored: true, restoredAt: Date.now() };
+      sessions.set(tabId, session);
+      await enableDomains(tabId, session);
+      restoredTabs.push(tabId);
+    } catch (e) {
+      if (sessions.delete(tabId)) { try { await chrome.debugger.detach({ tabId }); } catch (e2) {} }
+    }
+  }
+  await persistSessions();  // drops records that failed to restore
+  return restoredTabs;
+}
+let restorePromise = null;
+function restoreOnce() { return restorePromise || (restorePromise = restoreSessions()); }
+
 async function attach(tabId, expectedOrigin, allowPrivate = false) {
   const existing = sessions.get(tabId);
   if (existing) {
@@ -134,14 +187,8 @@ async function attach(tabId, expectedOrigin, allowPrivate = false) {
   await chrome.debugger.attach({ tabId }, '1.3');
   const session = { origin: expectedOrigin, mainFrameId: null, allowPrivateNetwork: !!allowPrivate, lastDialog: null, net: new Map(), consoleLog: [] };
   sessions.set(tabId, session);
-  await send('Runtime.enable', {}, tabId);
-  await send('Network.enable', { maxTotalBufferSize: 20000000, maxResourceBufferSize: 5000000 }, tabId);
-  await send('Page.enable', {}, tabId);
-  await send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] }, tabId);
-  const tree = await send('Page.getFrameTree', {}, tabId);
-  session.mainFrameId = tree.frameTree.frame.id;
-  await send('Log.enable', {}, tabId);
-  await send('DOM.enable', {}, tabId);
+  await enableDomains(tabId, session);
+  await persistSessions();
   return { tabId, url: tab.url, title: tab.title };
 }
 
@@ -151,6 +198,7 @@ async function detach(tabId = null) {
     try { await send('Fetch.disable', {}, tid); } catch (e) {}
     try { await chrome.debugger.detach({ tabId: tid }); } catch (e) {}
     sessions.delete(tid);
+    await persistSessions();
   }
   return { detached: true };
 }
@@ -220,6 +268,7 @@ function pushTo(session, entry) {
 
 chrome.debugger.onDetach.addListener((source) => {
   sessions.delete(source.tabId);
+  restoreOnce().then(persistSessions);  // wait so a pre-restore snapshot cannot wipe other tabs
 });
 
 // ---------- helpers ----------
@@ -257,7 +306,8 @@ async function run(cmd) {
   }
   switch (cmd.type) {
     case 'status':
-      return { attachedTabId: activeTabId(), activeSessions: sessions.size, network: session ? session.net.size : 0, console: session ? session.consoleLog.length : 0 };
+      return { attachedTabId: activeTabId(), activeSessions: sessions.size, network: session ? session.net.size : 0, console: session ? session.consoleLog.length : 0,
+        restored: !!(session && session.restored), restoredAt: session && session.restoredAt || null };
 
     case 'list_tabs': {
       const tabs = await chrome.tabs.query({});
@@ -386,6 +436,7 @@ async function pollLoop() {
   polling = true;
   console.log('[Chromium Audit Bridge] pollLoop started');
   try {
+    await restoreOnce();
     for (;;) {
       let cmd = null;
       try {
@@ -426,7 +477,12 @@ async function pollLoop() {
       console.log('[Chromium Audit Bridge] Executing command:', cmd.type);
       let out;
       try {
-        out = { id: cmd.id, ok: true, result: await run(cmd) };
+        let result = await run(cmd);
+        // Tell the toolkit that logs before restoredAt are incomplete.
+        const cur = cmd.tabId != null ? sessions.get(cmd.tabId) : null;
+        if (cur && cur.restored && result && typeof result === 'object' && !Array.isArray(result) && result.restored === undefined)
+          result = { ...result, restored: true, restoredAt: cur.restoredAt };
+        out = { id: cmd.id, ok: true, result };
         console.log('[Chromium Audit Bridge] Command success:', cmd.type);
       } catch (e) {
         console.error('[Chromium Audit Bridge] Command error:', cmd.type, e && e.name ? e.name : 'Error');
@@ -485,4 +541,6 @@ chrome.windows.onFocusChanged.addListener(() => wake());
 chrome.runtime.onStartup.addListener(() => wake());
 chrome.runtime.onInstalled.addListener(() => wake());
 
-wake();
+if (!globalThis.__AUDIT_TEST__) wake();
+
+export { restoreSessions, run, sessions, SESSIONS_KEY };
