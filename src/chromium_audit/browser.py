@@ -160,7 +160,7 @@ class Browser:
         except AuditError as e:
             errors.append({'operation': 'reattach_for_restore', 'code': e.code, 'error': str(e)})
             try:
-                self.bridge.call({'type': 'detach'})
+                self.bridge.call({'type': 'detach', 'tabId': run['tab_id']})
             except AuditError as detach_error:
                 errors.append({'operation': 'detach', 'code': detach_error.code, 'error': str(detach_error)})
             return errors
@@ -342,6 +342,14 @@ class Browser:
             return key_name, code, ord(upper), key_name if modifiers == 0 else None, modifiers
         raise AuditError('unsupported_key', f'Unsupported key: {combo}')
 
+    @staticmethod
+    def _is_offset(val: str) -> bool:
+        try:
+            [float(p.strip()) for p in val.split(',', 1)]
+            return True
+        except ValueError:
+            return False
+
     def act(self, run, action, declared=False, changes_application_data=False):
         if action.action == 'navigate':
             u = urlsplit(action.target)
@@ -394,7 +402,7 @@ class Browser:
         if action.action == 'press_key':
             if not declared:
                 raise AuditError('journey_required', 'Keyboard actions require a declared journey step')
-            if action.value.lower() in {'enter', 'return'} and not changes_application_data:
+            if action.value.split('+')[-1].strip().lower() in {'enter', 'return'} and not changes_application_data:
                 raise AuditError('cleanup_required', 'Enter key actions require a mutating journey with cleanup')
             if action.target:
                 self.element_info(run, action.target)
@@ -419,7 +427,7 @@ class Browser:
                 raise AuditError('journey_required', 'Drag actions require a declared journey step')
             src_x, src_y = info['x'], info['y']
             val = (action.value or '').strip()
-            if val.startswith('offset:') or (',' in val and not any(c in val for c in '[]#.:>')):
+            if val.startswith('offset:') or (',' in val and self._is_offset(val)):
                 raw = val.removeprefix('offset:')
                 try:
                     dx, dy = [float(p.strip()) for p in raw.split(',', 1)]
