@@ -43,7 +43,7 @@ class Journey(Model):
         mutating = self.changes_application_data or any(
             action.action == "fill"
             or (action.action == "press_key" and action.value.lower() in {"enter", "return"})
-            or re.search(r"(?:submit|save|delete|remove|purchase|checkout|confirm|send|create|update|subscribe|register)", action.target, re.I)
+            or re.search(r"""["']\s*(?:submit|save|delete|remove|purchase|checkout|confirm|send|create|update|subscribe|register)\s*["']""", action.target, re.I)
             for action in self.steps
         )
         if mutating and not self.cleanup:

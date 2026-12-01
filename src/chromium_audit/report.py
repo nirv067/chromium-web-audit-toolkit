@@ -531,8 +531,10 @@ def compare(store, before, after):
                             'diff_ratio': ratio,
                             'diff_image': str(out_path),
                         })
-            except Exception:
-                pass
+            except ImportError:
+                pair['comparison_note'] = 'Pillow is not installed; visual diff skipped. Install it with: pip install pillow'
+            except Exception as exc:
+                pair['comparison_note'] = f'Visual diff failed: {type(exc).__name__}: {exc}'
 
             result['screenshot_pairs'].append(pair)
 

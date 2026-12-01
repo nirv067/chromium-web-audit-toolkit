@@ -8,6 +8,8 @@ import re
 import secrets
 import shutil
 import socket
+import tempfile
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -73,8 +75,7 @@ def ensure_network_target(url: str, allow_private: bool = False) -> None:
                 addresses = {ipaddress.ip_address(item[4][0].split('%')[0])
                              for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
             except (OSError, ValueError):
-                if not allow_private:
-                    raise AuditError('dns_unverified', 'Could not verify the target host; use allow_private_network only for a trusted host')
+                raise AuditError('dns_unverified', 'Could not verify the target host; resolve the hostname before auditing or use a known private/local name')
     private = local_name or any(not address.is_global for address in addresses)
     if private and not allow_private:
         raise AuditError('private_network_blocked', 'Local or private-network targets require allow_private_network=true')
@@ -82,10 +83,16 @@ def ensure_network_target(url: str, allow_private: bool = False) -> None:
 
 def atomic_json(path: Path, obj: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp = path.with_suffix('.tmp')
-    tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-    tmp.chmod(0o600)
-    os.replace(tmp, path)
+    fd, tmp_str = tempfile.mkstemp(dir=path.parent, prefix='.tmp-')
+    tmp = Path(tmp_str)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(json.dumps(obj, indent=2, ensure_ascii=False) + '\n')
+        tmp.chmod(0o600)
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def sha256(data: bytes) -> str:
@@ -101,9 +108,12 @@ class Store:
         self.state.chmod(0o700)
         self.output.chmod(0o700)
         self.config_path = self.state / 'config.json'
-        if not self.config_path.exists():
-            atomic_json(self.config_path, {'token': secrets.token_urlsafe(32), 'port': 9778})
-        self.config = json.loads(self.config_path.read_text())
+        try:
+            self.config = json.loads(self.config_path.read_text())
+        except FileNotFoundError:
+            cfg = {'token': secrets.token_urlsafe(32), 'port': 9778}
+            atomic_json(self.config_path, cfg)
+            self.config = cfg
 
     def runtime_path(self, run_id: str) -> Path:
         if not re.fullmatch(r'[0-9a-f]{32}', run_id):
@@ -155,14 +165,17 @@ class Store:
                     diff_file.unlink(missing_ok=True)
             comparison_file.unlink(missing_ok=True)
             comparison_file.with_suffix('.md').unlink(missing_ok=True)
-        if self.directory(run_id).exists():
-            shutil.rmtree(self.directory(run_id), ignore_errors=False)
         self.runtime_path(run_id).unlink(missing_ok=True)
+        if self.directory(run_id).exists():
+            shutil.rmtree(self.directory(run_id), ignore_errors=True)
         return {'run_id': run_id, 'purged': True}
 
     def active(self) -> str | None:
         p = self.state / 'active.json'
-        return json.loads(p.read_text()).get('run_id') if p.exists() else None
+        try:
+            return json.loads(p.read_text()).get('run_id')
+        except (FileNotFoundError, json.JSONDecodeError):
+            return None
 
     def set_active(self, run_id: str | None) -> None:
         atomic_json(self.state / 'active.json', {'run_id': run_id})
@@ -208,7 +221,6 @@ class Store:
         return sorted(by_id.values(), key=lambda item: (item['created_at'], item['id']), reverse=True)[:limit]
 
     def evidence(self, run: dict, kind: str, data: dict | bytes, meta: dict) -> dict:
-        import uuid
         eid = uuid.uuid4().hex
         suffix = 'png' if isinstance(data, bytes) else 'json'
         rel = f'evidence/{eid}.{suffix}'
@@ -216,8 +228,16 @@ class Store:
         path.parent.mkdir(exist_ok=True, mode=0o700)
         path.parent.chmod(0o700)
         payload = data if isinstance(data, bytes) else (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode()
-        path.write_bytes(payload)
-        path.chmod(0o600)
+        fd, tmp_str = tempfile.mkstemp(dir=path.parent, prefix='.tmp-ev-')
+        tmp = Path(tmp_str)
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                f.write(payload)
+            tmp.chmod(0o600)
+            os.replace(tmp, path)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
         record = {'id': eid, 'kind': kind, 'path': rel, 'sha256': sha256(payload), 'captured_at': now(), **meta}
         run['evidence'].append(record)
         return record

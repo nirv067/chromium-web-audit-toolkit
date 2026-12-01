@@ -6,7 +6,7 @@
 // Commands: status, list_tabs, attach, detach, eval, cdp, navigate, snapshot,
 //           click, click_text, fill, network, body, console, shot
 
-const BRIDGE = 'http://127.0.0.1:9779';
+const BRIDGE = 'http://127.0.0.1:9778';
 let pairing = {};
 async function loadPairing() { pairing = await chrome.storage.local.get(['token', 'clientId']); if (!pairing.clientId) { pairing.clientId = crypto.randomUUID(); await chrome.storage.local.set({clientId: pairing.clientId}); } }
 function authHeaders() { return {'Authorization': 'Bearer ' + (pairing.token || ''), 'X-Audit-Client': pairing.clientId || '', 'X-Audit-Extension': chrome.runtime.id}; }
@@ -92,16 +92,31 @@ function post(path, payload) {
   }).catch(() => null);
 }
 
+// Keep the service worker alive while a tab is attached.
+chrome.alarms.create('keepAlive', { periodInMinutes: 1 / 3 }); // every 20s
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === 'keepAlive' && attachedTabId != null) {
+    // A no-op that keeps the worker alive during active audits.
+    chrome.storage.local.get('clientId');
+  }
+});
+
 // ---------- CDP send ----------
 async function send(method, params = {}) {
   if (attachedTabId == null) throw new Error('not attached to a tab');
-  return chrome.debugger.sendCommand({ tabId: attachedTabId }, method, params);
+  const timeoutMs = 30000;
+  return Promise.race([
+    chrome.debugger.sendCommand({ tabId: attachedTabId }, method, params),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`CDP ${method} timed out after ${timeoutMs}ms`)), timeoutMs)
+    ),
+  ]);
 }
 
 async function attach(tabId, expectedOrigin, allowPrivate = false) {
   if (attachedTabId === tabId) {
     if (attachedOrigin !== expectedOrigin) throw new Error('tab is already attached under a different origin policy');
-    allowPrivateNetwork = !!allowPrivate;
+    if (!allowPrivateNetwork && !!allowPrivate) throw new Error('cannot escalate allowPrivateNetwork on an active session; detach first');
     return { tabId, already: true };
   }
   if (attachedTabId != null) {
@@ -211,7 +226,6 @@ chrome.debugger.onDetach.addListener((source, reason) => {
     allowPrivateNetwork = false;
     net.clear();
     consoleLog.length = 0;
-    post('/report', { stage: 'detached', reason });
   }
 });
 
@@ -237,7 +251,8 @@ async function summarizeA11y() {
 async function run(cmd) {
   if (Date.now() > cmd.expiresAt) throw new Error('Command expired before execution');
   if (cmd.tabId != null && !['attach', 'activate_tab', 'close_tab'].includes(cmd.type) && attachedTabId !== cmd.tabId) throw new Error('Wrong attached tab; select the intended page explicitly');
-  if (cmd.type === 'navigate' && cmd.expectedOrigin) {
+  if (cmd.type === 'navigate') {
+    if (!cmd.expectedOrigin) throw new Error('expectedOrigin is required for navigate commands');
     const target = new URL(cmd.url);
     if (target.origin !== cmd.expectedOrigin || (!cmd.allowPrivateNetwork && isPrivateUrl(target.href)))
       throw new Error('Navigation is outside the approved origin or network scope');
@@ -306,7 +321,8 @@ async function run(cmd) {
 
     case 'navigate': {
       const r = await send('Page.navigate', { url: cmd.url });
-      return { frameId: r.frameId, errorText: r.errorText || null };
+      if (r.errorText) throw new Error('Navigation failed: ' + r.errorText);
+      return { frameId: r.frameId };
     }
 
     case 'snapshot':
@@ -386,7 +402,7 @@ async function pollLoop() {
             continue;
           }
         }
-        console.log('[Chromium Audit Bridge] Polling /cmd with client ID:', pairing.clientId);
+        console.log('[Chromium Audit Bridge] Polling /cmd');
         const res = await fetch(BRIDGE + '/cmd', { cache: 'no-store', headers: authHeaders(), signal: AbortSignal.timeout(25000) });
         console.log('[Chromium Audit Bridge] /cmd response status:', res.status);
         if (res.status === 401) {

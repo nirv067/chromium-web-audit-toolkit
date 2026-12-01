@@ -22,6 +22,8 @@ def create_server(engine) -> FastMCP:
             return fn(*args, **kwargs)
         except AuditError as e:
             raise ToolError(f'{e.code}: {e}') from e
+        except Exception as e:
+            raise ToolError(f'internal_error: {type(e).__name__}: {e}') from e
 
     @mcp.tool(annotations={'readOnlyHint': True})
     def audit_pages(run_id: str | None = None, target_url: str | None = None,

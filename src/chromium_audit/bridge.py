@@ -16,6 +16,26 @@ from urllib.request import Request, urlopen
 from .storage import AuditError
 
 
+class _RateLimiter:
+    def __init__(self, max_requests: int = 300, window: float = 60.0):
+        self._max = max_requests
+        self._window = window
+        self._counts: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, ip: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            times = self._counts.get(ip, [])
+            times = [t for t in times if now - t < self._window]
+            if len(times) >= self._max:
+                self._counts[ip] = times
+                return False
+            times.append(now)
+            self._counts[ip] = times
+            return True
+
+
 class Bus:
     def __init__(self):
         self.condition = threading.Condition()
@@ -71,6 +91,7 @@ class Bus:
 
 def make_server(token: str, port: int) -> ThreadingHTTPServer:
     bus = Bus()
+    limiter = _RateLimiter()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -90,6 +111,12 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
                 self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError):
                 pass
+
+        def rate_limited(self) -> bool:
+            if not limiter.allow(self.client_address[0]):
+                self.reply(429, {'error': 'Too many requests'})
+                return True
+            return False
 
         def authorized(self):
             if self.headers.get('Host') not in {f'127.0.0.1:{port}', f'localhost:{port}'}:
@@ -154,6 +181,8 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
             self.end_headers()
 
         def do_GET(self):
+            if self.rate_limited():
+                return
             if self.path.startswith('/pair/'):
                 origin = self.pair_origin()
                 if not origin:
@@ -179,6 +208,8 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
             self.reply(404, {'error': 'Not found'})
 
         def do_POST(self):
+            if self.rate_limited():
+                return
             if not self.authorized():
                 return
             try:
@@ -189,7 +220,7 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
                 if not isinstance(payload, dict):
                     raise ValueError('Expected object')
                 if self.path == '/result':
-                    if self.headers.get('X-Audit-Client') != bus.client:
+                    if not hmac.compare_digest(self.headers.get('X-Audit-Client', ''), bus.client):
                         return self.reply(403, {'error': 'Different extension profile'})
                     bus.result(payload)
                     return self.reply(200, {'ok': True})

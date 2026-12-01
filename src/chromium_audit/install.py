@@ -221,9 +221,14 @@ def install_codex(project_dir: Path, state_dir: Path, output_dir: Path) -> dict[
 
 
 def install_all(project_dir: Path, state_dir: Path, output_dir: Path) -> list[dict[str, Any]]:
-    return [
+    results = [
         install_antigravity(project_dir, state_dir, output_dir),
         install_claude(project_dir, state_dir, output_dir),
         install_cursor(project_dir, state_dir, output_dir),
         install_windsurf(project_dir, state_dir, output_dir),
     ]
+    try:
+        results.append(install_codex(project_dir, state_dir, output_dir))
+    except FileNotFoundError:
+        pass
+    return results

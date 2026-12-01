@@ -334,12 +334,13 @@ class Browser:
 
     def act(self, run, action, declared=False, changes_application_data=False):
         if action.action == 'navigate':
-            from urllib.parse import urlsplit
             u = urlsplit(action.target)
             if u.scheme not in {'http', 'https'} or u.username or u.password or origin(action.target) != run['origin']:
                 raise AuditError('out_of_scope', 'Navigation must stay within the audit origin')
             ensure_network_target(action.target, run.get('spec', {}).get('allow_private_network', False))
-            self.call(run, {'type': 'navigate', 'url': action.target})
+            self.call(run, {'type': 'navigate', 'url': action.target,
+                            'expectedOrigin': run['origin'],
+                            'allowPrivateNetwork': run.get('spec', {}).get('allow_private_network', False)})
             self.wait_ready(run)
             return {'navigated': clean_url(action.target)}
         if action.action == 'wait':

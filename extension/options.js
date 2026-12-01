@@ -50,5 +50,13 @@ document.querySelector('#retry').addEventListener('click', async () => {
   await refresh();
 });
 
+let refreshInterval = setInterval(refresh, 2500);
 refresh();
-setInterval(refresh, 2500);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    clearInterval(refreshInterval);
+  } else {
+    refresh();
+    refreshInterval = setInterval(refresh, 2500);
+  }
+});

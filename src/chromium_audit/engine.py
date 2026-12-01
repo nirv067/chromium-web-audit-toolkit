@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import fcntl
+import io
 import json
 import re
 import platform
@@ -8,6 +8,22 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
+
+try:
+    import fcntl as _fcntl
+
+    def _flock_ex(f): _fcntl.flock(f, _fcntl.LOCK_EX)
+    def _flock_un(f): _fcntl.flock(f, _fcntl.LOCK_UN)
+except ImportError:
+    # Windows: no fcntl; fall back to no-op (threading.RLock still guards single-process access)
+    def _flock_ex(f): pass
+    def _flock_un(f): pass
+
+try:
+    from PIL import Image as _PILImage, ImageDraw as _PILImageDraw
+    _PIL_AVAILABLE = True
+except ImportError:
+    _PIL_AVAILABLE = False
 from urllib.parse import urlsplit
 
 from . import __version__
@@ -45,11 +61,11 @@ class Engine:
     @contextmanager
     def exclusive(self):
         with self.lock, (self.store.state / 'engine.lock').open('a') as lockfile:
-            fcntl.flock(lockfile, fcntl.LOCK_EX)
+            _flock_ex(lockfile)
             try:
                 yield
             finally:
-                fcntl.flock(lockfile, fcntl.LOCK_UN)
+                _flock_un(lockfile)
 
     @contextmanager
     def working(self, run_id, allow_blocked=False):
@@ -137,8 +153,14 @@ class Engine:
                 for a in journey.assertions:
                     run['checks'].append({'key': f'journey:{journey.id}:{a.id}', 'status': 'not_run',
                                           'coverage_key': '', 'evidence_ids': [], 'basis': 'declared assertion'})
-            self.store.save(run)
-            self.store.set_active(rid)
+            try:
+                self.store.save(run)
+            except Exception:
+                try:
+                    self.browser.bridge.call({'type': 'detach'})
+                except Exception:
+                    pass
+                raise
             if getattr(spec, 'network_profile', 'broadband') != 'broadband':
                 try:
                     self.browser.set_network_profile(run, spec.network_profile)
@@ -151,7 +173,9 @@ class Engine:
             except Exception:
                 run['status'] = 'blocked'
                 self.store.save(run)
+                self.store.set_active(rid)
                 raise AuditError('start_blocked', f'Run {rid} was created but page loading is blocked; inspect status and resume')
+            self.store.set_active(rid)
             self.store.save(run)
             return {'run_id': rid, 'page_id': page_id, 'status': run['status'], 'output_directory': str(self.store.directory(rid))}
 
@@ -162,7 +186,8 @@ class Engine:
                 if self.store.active() != run_id or run['status'] != 'blocked':
                     raise AuditError('not_resumable', 'Only the active blocked run can be resumed')
                 self.browser.bridge.ensure()
-                self.browser.select(run['tab_id'], run['origin'])
+                self.browser.select(run['tab_id'], run['origin'],
+                                    run['spec'].get('allow_private_network', False))
                 run['status'] = 'running'
                 run['events'].append({'at': now(), 'type': 'resumed', 'note': 'No actions replayed'})
                 self.store.save(run)
@@ -326,11 +351,12 @@ class Engine:
         with self.exclusive():
             if not run_id and not target_url:
                 raise AuditError('scope_required', 'Provide a run_id or target_url to scope tab listing')
-            target_origin = self.store.load(run_id)['origin'] if run_id else origin(target_url)
+            run = self.store.load(run_id) if run_id else None
+            target_origin = run['origin'] if run else origin(target_url)
             if target_url:
                 if origin(target_url) != target_origin:
                     raise AuditError('out_of_scope', 'target_url must match the selected run origin')
-                run_private = self.store.load(run_id)['spec'].get('allow_private_network', False) if run_id else False
+                run_private = run['spec'].get('allow_private_network', False) if run else False
                 ensure_network_target(target_url, allow_private=allow_private_network or run_private)
             health = self._require_extension()
             pages = self.browser.pages()
@@ -976,8 +1002,9 @@ class Engine:
 
     def annotate_screenshot(self, run_id, screenshot_evidence_id: str | None = None):
         """Draw bounding boxes and severity tags on screenshot evidence for findings with selectors."""
-        import io
-        from PIL import Image, ImageDraw
+        if not _PIL_AVAILABLE:
+            raise AuditError('missing_dependency', 'Pillow is required for screenshot annotation: pip install Pillow')
+        Image, ImageDraw = _PILImage, _PILImageDraw
 
         with self.working(run_id) as run:
             findings = [f for f in run['findings'] if f.get('selector')]
@@ -1192,8 +1219,6 @@ class Engine:
             return compare(self.store, self.store.load(before_id), self.store.load(after_id))
 
     def _fetch_sitemap(self, run, base_url: str) -> list[str]:
-        import json
-        import re
         sitemap_paths = ['/sitemap.xml', '/sitemap_index.xml', '/sitemap']
         found_urls = []
         base_origin = origin(base_url)
@@ -1226,7 +1251,7 @@ class Engine:
                         break
             except Exception:
                 continue
-        return found_urls
+        return found_urls[:500]
 
     def discover(self, spec):
         started = self.start(spec)
@@ -1249,7 +1274,6 @@ class Engine:
                 self.act(rid, Action(action='navigate', target=url))
                 snap = self.inspect(rid)
                 # Only ordinary same-origin links. Potential effect endpoints are excluded.
-                import re
                 for link in snap['links']:
                     link_url = link['url']
                     u = urlsplit(link_url)
