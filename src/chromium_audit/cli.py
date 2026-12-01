@@ -76,11 +76,15 @@ def main(argv=None):
     comp.add_argument('after')
     args = parser.parse_args(argv)
     configure_logging(args.log_level, args.log_format == 'json')
-    store = Store(args.state_dir, args.output_dir)
-    bridge = BridgeClient(store.config['token'], store.config['port'])
-    engine = Engine(store, Browser(bridge))
+    args.state_dir = args.state_dir.expanduser()
+    args.output_dir = args.output_dir.expanduser()
     result = None
     try:
+        if args.command not in {'quickstart', 'preview', 'install'}:
+            # Offline commands must not create state directories or fail on an unreadable store.
+            store = Store(args.state_dir, args.output_dir)
+            bridge = BridgeClient(store.config['token'], store.config['port'])
+            engine = Engine(store, Browser(bridge))
         match args.command:
             case 'setup':
                 project = Path(__file__).resolve().parents[2]
@@ -157,7 +161,7 @@ def main(argv=None):
                                                    allow_private_network=args.allow_private_network))
             case 'run':
                 bridge.ensure()
-                result = engine.discover(AuditSpec.model_validate_json(args.spec.read_text()))
+                result = engine.discover(AuditSpec.model_validate_json(args.spec.read_text(encoding='utf-8')))
             case 'status':
                 if args.watch and (args.interval < 0.25 or args.interval > 60):
                     raise ValueError('--interval must be between 0.25 and 60 seconds')
