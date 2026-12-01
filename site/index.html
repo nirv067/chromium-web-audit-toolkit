@@ -121,6 +121,7 @@ pre{overflow:auto;margin:14px 0 0;padding:14px;border-radius:9px;background:#182
 </a>
 <nav class="nav" aria-label="Main navigation">
 <a href="#how">How it works</a>
+<a href="#new">What's new</a>
 <a href="#trust">Trust &amp; limits</a>
 <a class="button dark" href="https://github.com/nirv067/chromium-web-audit-toolkit#install">Install <span aria-hidden="true">↗</span>
 </a>
@@ -143,6 +144,7 @@ pre{overflow:auto;margin:14px 0 0;padding:14px;border-radius:9px;background:#182
 <span>Uses your existing session</span>
 <span>Runs locally</span>
 <span>Review before acting</span>
+<span>Version 0.2.0</span>
 </div>
 </div>
 <figure class="window" role="img" aria-label="Illustrative audit report showing one item for human review and one passed accessibility check">
@@ -261,6 +263,49 @@ pre{overflow:auto;margin:14px 0 0;padding:14px;border-radius:9px;background:#182
 </div>
 </div>
 </section>
+<section class="section" id="new" aria-labelledby="new-title">
+<div class="wrap">
+<div class="section-head">
+<div>
+<span class="eyebrow">Version 0.2.0</span>
+<h2 id="new-title">Built for longer, busier audits.</h2>
+</div>
+<p>Run more at once, recover from browser interruptions, and keep crawls bounded.</p>
+</div>
+<div class="trust">
+<article>
+<span class="eyebrow">Concurrent</span>
+<h3>Several audits at once</h3>
+<p>Run one audit per tab. Commands for different tabs run in parallel; commands for the same tab stay in order. One paired browser profile at a time, so use a separate window for each concurrent run.</p>
+</article>
+<article>
+<span class="eyebrow">Resilient</span>
+<h3>Survives service worker restarts</h3>
+<p>If Chrome stops the extension's service worker mid-audit, tabs are re-attached and evidence captured before the restore is marked incomplete.</p>
+</article>
+<article>
+<span class="eyebrow">Bounded</span>
+<h3>Guarded sitemap crawls</h3>
+<p>Limits for sitemap depth (default 2), sitemap fetches (default 10), and path depth (default 8). Off-origin sitemaps are never fetched, and truncation is reported.</p>
+</article>
+<article>
+<span class="eyebrow">Observable</span>
+<h3>Structured logging</h3>
+<p>Choose <code>--log-level</code> and <code>--log-format text|json</code>, or set <code>CHROMIUM_AUDIT_LOG_LEVEL</code> and <code>CHROMIUM_AUDIT_LOG_FORMAT</code>. Logs go to stderr only and do not include secrets.</p>
+</article>
+<article>
+<span class="eyebrow">Hardened</span>
+<h3>Rate limits and timeouts</h3>
+<p>Unauthenticated bridge requests are rate limited, and browser commands time out after 30 seconds.</p>
+</article>
+<article>
+<span class="eyebrow">Portable</span>
+<h3>Windows file locking</h3>
+<p>Shared state now uses real file locking on Windows. Windows has not yet been tested on a real machine.</p>
+</article>
+</div>
+</div>
+</section>
 <section class="section" id="install" aria-labelledby="install-title">
 <div class="wrap">
 <div class="section-head">
@@ -291,7 +336,7 @@ uv run chromium-audit run chromium-audit-spec.json</code>
 </pre>
 </article>
 </div>
-<p style="color:var(--muted);font-size:13px">Then load the project's <code>extension</code> folder from <code>chrome://extensions</code>. Follow the <a href="https://github.com/nirv067/chromium-web-audit-toolkit#install">complete installation guide</a>.</p>
+<p style="color:var(--muted);font-size:13px">Then turn on Developer mode and load the project's <code>extension</code> folder from <code>chrome://extensions</code> with Load unpacked. Installation is manual; nothing is installed silently. Follow the <a href="https://github.com/nirv067/chromium-web-audit-toolkit#install">complete installation guide</a>.</p>
 </div>
 </section>
 <section class="section" id="trust" aria-labelledby="trust-title">
