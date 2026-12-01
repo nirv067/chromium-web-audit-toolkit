@@ -58,7 +58,7 @@ def test_pairing_preflight_and_extension_header_work_without_origin_on_get():
     url = f'http://127.0.0.1:{port}/pair/{extension_id}'
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        host = f'127.0.0.1:0'
+        host = '127.0.0.1:0'
         preflight = Request(url, method='OPTIONS', headers={
             'Host': host,
             'Origin': origin,
