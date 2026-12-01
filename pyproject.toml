@@ -4,10 +4,29 @@ build-backend = "hatchling.build"
 
 [project]
 name = "chromium-web-audit-toolkit"
-version = "0.2.1"
+version = "0.2.2"
 description = "Local evidence-led public web app audits through Chromium browsers and MCP clients"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = ["fastmcp>=3.0,<4", "pydantic>=2.10,<3", "pillow>=10.0.0"]
+keywords = ["mcp", "chromium", "web-audit", "accessibility", "core-web-vitals", "browser-extension"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
+]
+
+[project.urls]
+Homepage = "https://nirv067.github.io/chromium-web-audit-toolkit/"
+Repository = "https://github.com/nirv067/chromium-web-audit-toolkit"
+Releases = "https://github.com/nirv067/chromium-web-audit-toolkit/releases"
 
 [project.scripts]
 chromium-audit = "chromium_audit.cli:main"
