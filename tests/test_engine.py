@@ -13,10 +13,12 @@ def start(engine, **kwargs):
 
 
 def test_conflicting_run_and_explicit_page(toolkit):
-    engine, _, _ = toolkit
+    engine, _, store = toolkit
     rid = start(engine)
-    with pytest.raises(AuditError, match='Finish the current run'):
-        start(engine)
+    # With connection pooling, a second concurrent run is allowed.
+    rid2 = start(engine)
+    assert store.is_active(rid)
+    assert store.is_active(rid2)
     with pytest.raises(AuditError, match='Tab is closed'):
         engine.select(rid, 999)
     assert engine.status(rid)['tab_id'] == 7

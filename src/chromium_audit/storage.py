@@ -148,7 +148,7 @@ class Store:
 
     def purge(self, run_id: str) -> dict:
         run = self.load(run_id)
-        if self.active() == run_id:
+        if self.is_active(run_id):
             raise AuditError('active_run', 'Finish the active run before purging it')
         if run.get('status') not in {'completed', 'completed_with_limitations'}:
             raise AuditError('unfinished_run', 'Only completed runs can be purged')
@@ -170,15 +170,37 @@ class Store:
             shutil.rmtree(self.directory(run_id), ignore_errors=True)
         return {'run_id': run_id, 'purged': True}
 
-    def active(self) -> str | None:
+    def active_runs(self) -> set[str]:
         p = self.state / 'active.json'
         try:
-            return json.loads(p.read_text()).get('run_id')
+            data = json.loads(p.read_text())
+            ids = data.get('run_ids') or ([data['run_id']] if data.get('run_id') else [])
+            return {r for r in ids if re.fullmatch(r'[0-9a-f]{32}', r)}
         except (FileNotFoundError, json.JSONDecodeError):
-            return None
+            return set()
+
+    def is_active(self, run_id: str) -> bool:
+        return run_id in self.active_runs()
+
+    def add_active(self, run_id: str) -> None:
+        ids = self.active_runs()
+        ids.add(run_id)
+        atomic_json(self.state / 'active.json', {'run_ids': sorted(ids)})
+
+    def remove_active(self, run_id: str) -> None:
+        ids = self.active_runs()
+        ids.discard(run_id)
+        atomic_json(self.state / 'active.json', {'run_ids': sorted(ids)})
+
+    def active(self) -> str | None:
+        ids = self.active_runs()
+        return next(iter(ids), None)
 
     def set_active(self, run_id: str | None) -> None:
-        atomic_json(self.state / 'active.json', {'run_id': run_id})
+        if run_id is None:
+            atomic_json(self.state / 'active.json', {'run_ids': []})
+        else:
+            self.add_active(run_id)
 
     def recent_runs(self, limit: int = 20) -> list[dict]:
         """Read a compact run index without migrating or otherwise changing saved runs."""
@@ -188,7 +210,7 @@ class Store:
         candidates = list(runtime_dir.glob('*.json')) if runtime_dir.exists() else []
         candidates += list(self.output.glob('*/run.json'))
         by_id: dict[str, dict] = {}
-        active_id = self.active()
+        active_ids = self.active_runs()
         for path in candidates:
             try:
                 run = json.loads(path.read_text(encoding='utf-8'))
@@ -209,7 +231,7 @@ class Store:
                     'created_at': str(run.get('created_at') or run.get('updated_at') or ''),
                     'status': str(run.get('status', 'unknown')),
                     'target': clean_url(raw_url),
-                    'active': run_id == active_id,
+                    'active': run_id in active_ids,
                     'pages_visited': len(run.get('visited', [])),
                     'findings_total': len(run.get('findings', [])),
                 }
