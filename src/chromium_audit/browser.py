@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import time
 from importlib.resources import files
 from urllib.parse import urlsplit
 
 from .storage import AuditError, clean_url, ensure_network_target, origin
+
+_log = logging.getLogger(__name__)
 
 
 def cumulative_layout_shift(entries):
@@ -48,6 +51,7 @@ class Browser:
         return page
 
     def create(self, url, allow_private_network=False):
+        _log.debug('opening audit tab', extra={'url': clean_url(url)})
         # Attach before the first network request so the extension can block redirects.
         created = self.bridge.call({'type': 'create_tab', 'url': 'about:blank'})
         self.bridge.call({'type': 'attach', 'tabId': created['tabId'], 'expectedOrigin': origin(url),

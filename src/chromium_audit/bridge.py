@@ -4,6 +4,7 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import json
+import logging
 import re
 import threading
 import time
@@ -14,6 +15,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .storage import AuditError
+
+_log = logging.getLogger(__name__)
 
 
 class _RateLimiter:
@@ -56,6 +59,7 @@ class Bus:
                 left = item['deadline'] - time.monotonic()
                 if left <= 0:
                     self.pending.pop(item['id'], None)
+                    _log.warning('command timed out', extra={'cmd_type': cmd.get('type'), 'dispatched': item['dispatched']})
                     return {'ok': False, 'code': 'uncertain' if item['dispatched'] else 'timeout',
                             'error': 'Command timed out; inspect current state before retrying. No replay occurred.'}
                 self.condition.wait(left)
@@ -66,6 +70,8 @@ class Bus:
         with self.condition:
             if self.client and client != self.client and time.monotonic() - self.last_poll < 60:
                 raise AuditError('profile_conflict', 'Another paired extension profile is active')
+            if client != self.client or time.monotonic() - self.last_poll > 45:
+                _log.info('extension connected')
             self.client, self.last_poll, self.identity = client, time.monotonic(), identity
             until = time.monotonic() + wait
             while True:
@@ -237,6 +243,7 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
     server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
     server.daemon_threads = True
     server.bus = bus
+    _log.info('bridge server bound', extra={'port': server.server_address[1]})
     return server
 
 
@@ -284,6 +291,7 @@ class BridgeClient:
             time.sleep(0.2)
             health = self.request('/health')
         if not health.get('extension_connected'):
+            _log.warning('extension disconnected')
             raise AuditError(
                 'extension_disconnected',
                 'The local bridge is responding, but the Chromium extension has not polled recently. Check the Chromium Web Audit Bridge options page; load or reload the extension only if it is absent or disabled.'

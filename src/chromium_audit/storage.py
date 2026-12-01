@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import logging
 import os
 import re
 import secrets
@@ -13,6 +14,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+_log = logging.getLogger(__name__)
 
 
 class AuditError(Exception):
@@ -168,6 +171,7 @@ class Store:
         self.runtime_path(run_id).unlink(missing_ok=True)
         if self.directory(run_id).exists():
             shutil.rmtree(self.directory(run_id), ignore_errors=True)
+        _log.info('run purged', extra={'run_id': run_id})
         return {'run_id': run_id, 'purged': True}
 
     def active_runs(self) -> set[str]:
