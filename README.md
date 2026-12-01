@@ -14,9 +14,10 @@ Audit web apps through Chromium-based browsers with an MCP-compatible AI client.
 - **Check accessibility.** Run bundled axe-core checks for WCAG 2.2 A/AA rules. Store rule results as evidence-backed findings and report incomplete checks and frame-coverage limits explicitly.
 - **Measure quality signals.** Collect console errors and warnings, check visited same-origin links for HTTP errors, measure LCP, CLS, FCP, TTFB and long tasks, and inspect CSS design tokens, colors and typography.
 - **Export evidence and compare runs.** Produce a local HTML report viewer, prioritized Markdown summary, detailed report, portable findings JSON, issue drafts, machine-readable `context.json`, and a screenshot gallery. Compare runs as new, persistent, resolved or not rechecked; analyze quality, defect and performance trends over time.
-- **Resume and recover safely.** Persist run state, inspect progress and blocking reasons, resume without replaying uncertain actions, finish declared cleanup, and re-export partial runs without marking unfinished checks as passed.
+- **Run audits concurrently.** Keep several runs active at once, one browser tab per run, with per-tab command lanes so different tabs run in parallel while commands for one tab stay ordered. See [Concurrent audits](#concurrent-audits).
+- **Resume and recover safely.** Persist run state, inspect progress and blocking reasons, resume without replaying uncertain actions, finish declared cleanup, and re-export partial runs without marking unfinished checks as passed. The extension re-attaches to its tabs if Chrome restarts its service worker mid-audit and flags the affected evidence as incomplete.
 - **Protect sensitive data.** Public HTTP(S) targets are the default; private-network targets need explicit opt-in. Reports omit live form values, redact known URL secrets and keep private recovery state separate from shareable output. Purge removes a completed run and its evidence.
-- **Use from MCP clients or the terminal.** Install the server and packaged skill for Codex, Antigravity, Claude, Cursor or Windsurf, or use the `chromium-audit` CLI directly.
+- **Use from MCP clients or the terminal.** Install the server and packaged skill for Codex, Antigravity, Claude, Cursor or Windsurf, or use the `chromium-audit` CLI directly. Structured logging on stderr is available for both; see [Logging](#logging).
 
 ## MCP functionality
 
@@ -38,7 +39,7 @@ The CLI provides setup and connection diagnostics (`setup`, `doctor`, `bridge`),
 
 ## Install
 
-Requirements: macOS, a Chromium-based browser with Manifest V3 extension support, Python 3.12+, and [uv](https://docs.astral.sh/uv/). The existing browser session is used without restarting the browser or enabling a remote-debugging port.
+Requirements: macOS (the tested platform), a Chromium-based browser with Manifest V3 extension support, Python 3.12+, and [uv](https://docs.astral.sh/uv/). The existing browser session is used without restarting the browser or enabling a remote-debugging port. Run-store file locking also has a Windows implementation (`msvcrt`); it has not been tested on real Windows.
 
 From this source directory:
 
@@ -52,8 +53,10 @@ uv run chromium-audit bridge
 
 1. In your Chromium browser, open `chrome://extensions` and enable Developer mode.
 2. Choose **Load unpacked** and select this project's `extension` directory.
-3. Start the registered MCP server or run `uv run chromium-audit bridge`. The extension pairs automatically; its options page reports connection status.
+3. Start the registered MCP server or run `uv run chromium-audit bridge`. The extension pairs automatically; its options page reports connection status. Only one browser profile can be paired at a time; a second profile is refused with `profile_conflict`.
 4. Run `uv run chromium-audit doctor --format text`. Follow its next steps until it says the toolkit is ready. Use `--format json` for scripts and integrations.
+
+The extension must be loaded manually. There is no silent auto-install: Google Chrome 137 and later ignores `--load-extension`, and other routes need enterprise policy or a Chrome Web Store listing.
 
 Pairing grants the locally built extension debugger access to pages you select. Load it only in the intended browser profile. Automatic pairing is limited to the extension's browser origin and the loopback bridge. The bridge secret stays in its private local state directory and the extension's local storage; it is neither printed by `setup` nor included in reports or source bundles.
 
@@ -101,9 +104,25 @@ uv run chromium-audit purge RUN_ID
 
 `quickstart` creates an overview or accessibility plan and never opens the browser. Private or localhost targets are rejected unless you explicitly pass `--allow-private-network`. `preview` prints its target, goals, screen sizes, page limit, journeys, expected assertions, possible data changes and cleanup without connecting to Chromium. Review the plan, then use `run` to start it. `doctor --format text` gives human-readable setup steps; its default JSON format remains available for scripts.
 
-Global `--state-dir` and `--output-dir` options come before the subcommand. Defaults are `work/chromium-audit-state` and `outputs/audits` under your current directory. Use absolute arguments in MCP registration so all clients address the same run store.
+Global `--state-dir`, `--output-dir`, `--log-level` and `--log-format` options come before the subcommand. Defaults are `work/chromium-audit-state` and `outputs/audits` under your current directory. Use absolute arguments in MCP registration so all clients address the same run store.
 
 The terminal audit explores ordinary same-origin links, captures declared viewports, and runs accessibility checks. It does not use an LLM, assign invented business requirements, or perform a real-user usability study. An MCP-compatible AI client supplies visual interpretation and evidence-linked analysis through the skill.
+
+## Concurrent audits
+
+Multiple runs can be active at the same time. The run store tracks the set of active runs, and each run has its own lock. The extension keeps one debugger session per tab. Browser commands for different tabs run in parallel; commands for the same tab stay ordered.
+
+- Only one browser profile can be paired with the bridge at a time.
+- Use a separate browser window for each concurrent run. Selecting a page activates its tab, so runs sharing a window compete for the foreground tab.
+- `audit_start`, `audit_status`, `audit_pages`, `audit_finish` and `audit_compare` still share one global lock and run one at a time.
+
+## Logging
+
+```sh
+uv run chromium-audit --log-level DEBUG --log-format json serve
+```
+
+`--log-level` accepts `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`; `--log-format` accepts `text` or `json`. Defaults come from `CHROMIUM_AUDIT_LOG_LEVEL` and `CHROMIUM_AUDIT_LOG_FORMAT=json`, falling back to `WARNING` and `text`. Logs go to stderr only, because stdout carries MCP stdio. Bridge tokens and fill values are not logged.
 
 ## Journeys
 
@@ -114,7 +133,7 @@ An audit specification contains `url`, optional `goals`, `account_role`, `requir
 - Journeys that fill fields, submit forms, or press Enter require `changes_application_data: true` and explicit cleanup steps. This is also checked against live form controls at execution time. Generated form journeys are candidates only; add cleanup before starting one.
 - Password entry and file selection are manual in version one. Sign in in the selected browser and resume the run. No credentials need to be supplied in chat.
 - An uncertain action is not replayed. Its cursor advances before dispatch; inspect the resulting state before deliberately proceeding. To rerun a failed journey from the beginning, finish and clean up the existing run first.
-- One active run and one selected browser tab are supported at a time. Starting another run requires finishing the first.
+- Each run is bound to one selected browser tab. Several runs can be active at once; see [Concurrent audits](#concurrent-audits).
 
 ## Reports
 
@@ -138,11 +157,21 @@ Inspection never returns live form values. Fill values needed for recovery stay 
 
 ## Limits and recovery
 
-Defaults: five pages, three journeys, fifty interaction attempts, fifteen minutes of active tool execution, and viewport sizes 1440×900, 768×1024 and 390×844. Active time excludes waiting between tool calls. Limits can be supplied in the audit spec.
+Defaults: five pages, three journeys, fifty interaction attempts, fifteen minutes of active tool execution, and viewport sizes 1440×900, 768×1024 and 390×844. Active time excludes waiting between tool calls. Limits can be supplied in the audit spec as `spec.limits`. Sitemap discovery adds three more:
+
+| Limit | Default | Range |
+|---|---|---|
+| `sitemap_depth` | 2 | 0-5 |
+| `sitemap_fetches` | 10 | 1-50 |
+| `max_path_depth` | 8 | 1-32 |
+
+Sitemap discovery returns at most 500 URLs. Nested sitemaps on another origin are never fetched. Truncation by any of these limits is recorded as a run limitation. Set `crawl_sitemap: false` in the spec to skip sitemap discovery.
 
 Missing tabs, redirects outside the app's origin, expired sessions, uncertain results and limit exhaustion block further exploration. Top-level document redirects are intercepted before leaving the approved origin. Inspect `audit_status`; sign in manually or explicitly choose the intended tab before resuming. `audit_finish` remains available for cleanup even after limits are reached, then restores viewport emulation and detaches. Cleanup errors and skipped work are retained in the report.
 
-A process interruption preserves the run store. Restart the MCP server with the same directories, inspect the active run, and finish or resume it. A bridge command that expires before delivery is discarded; a command timing out after delivery returns an uncertain result and is never automatically replayed.
+A process interruption preserves the run store. Restart the MCP server with the same directories, inspect the active run, and finish or resume it. A bridge command that expires before delivery is discarded; a command timing out after delivery returns an uncertain result and is never automatically replayed. CDP commands time out after 30 seconds, and a keep-alive alarm runs while tabs are attached. If Chrome kills the Manifest V3 service worker, the extension restores its sessions (tab, origin and private-network flag, kept in `chrome.storage.session`) and re-attaches. Results are flagged `restored`, and the run records a limitation that network and console logs from before the restore are incomplete.
+
+The bridge rate-limits requests that lack the bridge token; authenticated traffic is not throttled.
 
 ## Coverage boundaries
 
@@ -150,19 +179,21 @@ A process interruption preserves the run store. Restart the MCP server with the 
 - The initial scan injects axe only in the top frame. Frame coverage is explicitly reported as incomplete.
 - Viewports are emulated in the desktop browser. Physical mobile devices, platform-specific gestures, cross-browser behavior and real-user usability need separate testing.
 - Core Web Vitals field metrics (LCP, CLS, FCP, TTFB and long tasks) are measured from the current page; this is not Lighthouse or a full browser performance trace. Team dashboards, schedules and browser-specific experimental AI features are outside version one.
+- Concurrent runs share one paired browser profile and the same foreground-tab constraint; see [Concurrent audits](#concurrent-audits).
 - A clean report indicates no recorded findings in the sampled coverage, not proof that the product has no defects.
 
 ## Development and verification
 
 ```sh
 uv sync --locked
-uv run pytest -q
+uv run pytest tests/ -q
 uv run ruff check src tests
 node --check extension/background.js
 node --check extension/options.js
+node --test extension/tests/dispatch.test.mjs extension/tests/recovery.test.mjs
 uv build
 ```
 
-Tests cover actual decision rules: command expiration and uncertain outcomes, authentication boundaries, explicit tab selection, evidence integrity, assertion failures, limits, cleanup and missing comparison coverage. Tests using a fixture adapter are not represented as live browser tests.
+The suite has 105 Python tests and 9 extension tests. Tests cover actual decision rules: command expiration and uncertain outcomes, authentication boundaries, explicit tab selection, evidence integrity, assertion failures, limits, cleanup, concurrent runs, service worker recovery and missing comparison coverage. Tests using a fixture adapter are not represented as live browser tests.
 
 The underlying extension architecture is adapted from [damnitjoshua/dia-mcp](https://github.com/damnitjoshua/dia-mcp) at the revision in `vendor/provenance.json`. License notices for that project and axe-core are included in `vendor/`.
