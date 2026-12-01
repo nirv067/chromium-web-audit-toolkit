@@ -369,6 +369,9 @@ def public_context(run: dict) -> dict:
                 step['value'] = '[input value omitted]'
             if step['action'] == 'navigate':
                 step['target'] = clean_url(step['target'])
+    for evidence in context.get('evidence', []):
+        if isinstance(evidence.get('url'), str):
+            evidence['url'] = clean_url(evidence['url'])
     context.pop('tab_id', None)
     context.pop('cursors', None)
     context['llm_instructions'] = [
@@ -407,7 +410,7 @@ def export(store, run):
         lines.append(f"| {esc(c['key'])} | {c['status']} | {esc(c.get('basis', 'declared assertion'))} | {', '.join(c.get('evidence_ids', []))} |")
     lines += ['', '### Evidence', '']
     for e in run['evidence']:
-        lines.append(f"- [{e['id']}]({e['path']}) — {e['kind']}, {e['url']}, state `{e.get('state')}`, viewport `{e.get('viewport')}`, SHA-256 `{e['sha256']}`.")
+        lines.append(f"- [{e['id']}]({e['path']}) — {e['kind']}, {clean_url(str(e['url']))}, state `{e.get('state')}`, viewport `{e.get('viewport')}`, SHA-256 `{e['sha256']}`.")
     lines += ['', '## Information', '',
               'Findings below preserve their claim type and confidence. A heuristic concern is not a verified product defect.', '']
     if not run['findings']:
