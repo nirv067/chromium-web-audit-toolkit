@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
@@ -28,10 +29,23 @@ def get_chromium_audit_command(project_dir: Path, state_dir: Path, output_dir: P
             'command': str(venv_bin.resolve()),
             'args': args,
         }
-    return {
-        'command': 'uv',
-        'args': ['--directory', str(project_dir.resolve()), 'run', 'chromium-audit'] + args,
-    }
+    if (project_dir / 'pyproject.toml').is_file():
+        return {
+            'command': 'uv',
+            'args': ['--directory', str(project_dir.resolve()), 'run', 'chromium-audit'] + args,
+        }
+    # Installed package (pip, uv tool): register the interpreter environment that is running now.
+    script = Path(sys.executable).parent / ('chromium-audit.exe' if os.name == 'nt' else 'chromium-audit')
+    if script.is_file():
+        return {'command': str(script), 'args': args}
+    return {'command': sys.executable, 'args': ['-m', 'chromium_audit.cli'] + args}
+
+
+def skill_source(project_dir: Path) -> Path:
+    checkout = project_dir / 'skills' / 'chromium-web-audit' / 'SKILL.md'
+    if checkout.is_file():
+        return checkout
+    return Path(__file__).resolve().parent / 'skills' / 'chromium-web-audit' / 'SKILL.md'
 
 
 def update_json_file(file_path: Path, update_fn) -> bool:
@@ -110,7 +124,7 @@ def install_antigravity(project_dir: Path, state_dir: Path, output_dir: Path) ->
     mcp_updated = update_json_file(mcp_file, update_mcp)
 
     # 2. Copy/symlink skill
-    skill_src = project_dir / 'skills' / 'chromium-web-audit' / 'SKILL.md'
+    skill_src = skill_source(project_dir)
     skill_installed = False
     if skill_src.exists():
         skills_dir.mkdir(parents=True, exist_ok=True)
@@ -161,7 +175,7 @@ def install_cursor(project_dir: Path, state_dir: Path, output_dir: Path) -> dict
 
     # Copy rules to ~/.cursor/rules/chromium-web-audit.mdc if rules directory exists
     rule_dir = home / '.cursor' / 'rules'
-    skill_src = project_dir / 'skills' / 'chromium-web-audit' / 'SKILL.md'
+    skill_src = skill_source(project_dir)
     rule_file = rule_dir / 'chromium-web-audit.mdc'
     rule_installed = False
     if skill_src.exists():
@@ -200,7 +214,7 @@ def install_windsurf(project_dir: Path, state_dir: Path, output_dir: Path) -> di
 
 def install_codex(project_dir: Path, state_dir: Path, output_dir: Path) -> dict[str, Any]:
     home = Path.home()
-    skill_src = project_dir / 'skills' / 'chromium-web-audit' / 'SKILL.md'
+    skill_src = skill_source(project_dir)
     if not skill_src.is_file():
         raise FileNotFoundError(f'Packaged chromium-web-audit skill not found: {skill_src}')
     config_file = home / '.codex' / 'config.toml'
