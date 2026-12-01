@@ -211,7 +211,7 @@ def format_doctor(result: dict) -> str:
             'Browser extension: connected',
             '',
             'Next: start an audit with your MCP client or run:',
-            '  uv run chromium-audit audit https://your-site.example',
+            '  chromium-audit audit https://your-site.example',
         ]
     elif bridge and bridge.get('ok'):
         lines = [
@@ -219,16 +219,16 @@ def format_doctor(result: dict) -> str:
             'Next steps:',
             '  1. Open chrome://extensions and make sure Chromium Web Audit Bridge is enabled.',
             '  2. Open the extension options page and choose “Retry connection”.',
-            '  3. Run this check again: uv run chromium-audit doctor --format text',
+            '  3. Run this check again: chromium-audit doctor --format text',
         ]
     else:
         lines = [
             'The local audit connection is not ready.',
             f"Details: {result.get('message', 'The local bridge did not respond.')}",
             'Next steps:',
-            '  1. Start your MCP server or run: uv run chromium-audit bridge',
+            '  1. Start your MCP server or run: chromium-audit bridge',
             '  2. Make sure the unpacked browser extension is enabled in chrome://extensions.',
-            '  3. Run this check again: uv run chromium-audit doctor --format text',
+            '  3. Run this check again: chromium-audit doctor --format text',
         ]
     if result.get('active_run'):
         lines.extend(['', f"Active audit: {result['active_run']}"])
