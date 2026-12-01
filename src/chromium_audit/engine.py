@@ -117,7 +117,7 @@ class Engine:
             run['visited'].append(url)
 
     def _meta(self, snapshot, state):
-        return {'url': snapshot['url'], 'state': state, 'viewport': snapshot['viewport']}
+        return {'url': clean_url(snapshot['url']), 'state': state, 'viewport': snapshot['viewport']}
 
     def _check(self, run, key, status, meta, evidence_ids, basis='declared assertion'):
         cov = coverage_key(meta, key)
@@ -153,7 +153,7 @@ class Engine:
             self.browser.select(page_id, origin(spec.url), spec.allow_private_network)
             rid = uuid.uuid4().hex
             run = {'schema_version': '1.0.0', 'id': rid, 'created_at': now(), 'updated_at': now(),
-                   'origin': origin(spec.url), 'spec': spec.model_dump(mode='json'), 'tab_id': page_id,
+                   'origin': origin(spec.url), 'spec': spec.model_dump(mode='json') | {'url': clean_url(spec.url)}, 'tab_id': page_id,
                    'status': 'running', 'steps': 0, 'active_seconds': 0.0, 'visited': [],
                    'evidence': [], 'findings': [], 'checks': [], 'events': [], 'limitations': [],
                    'coverage': [], 'cursors': {}, 'cleanup_errors': [],

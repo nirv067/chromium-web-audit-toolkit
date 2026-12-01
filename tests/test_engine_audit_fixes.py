@@ -75,3 +75,15 @@ def test_annotate_resolves_axe_json_target(toolkit):
 def test_url_with_invalid_port_rejected():
     with pytest.raises(ValidationError):
         AuditSpec(url='https://app.test:99999/')
+
+
+def test_evidence_and_run_record_store_redacted_url(toolkit):
+    engine, browser, store = toolkit
+    browser.url = 'https://app.test/p?token=abc'
+    rid = engine.start(AuditSpec(url='https://app.test/p?token=abc', allow_private_network=True))['run_id']
+    engine.capture(rid)
+    run = store.load(rid)
+    assert run['evidence']
+    assert all('abc' not in e['url'] for e in run['evidence'])
+    assert all('abc' not in c['coverage_key'] for c in run['checks'])
+    assert 'abc' not in run['spec']['url']
