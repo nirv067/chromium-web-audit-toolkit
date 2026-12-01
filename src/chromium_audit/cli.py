@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import logging
 import os
@@ -10,6 +11,7 @@ from pathlib import Path
 from .bridge import BridgeClient, make_server
 from .browser import Browser
 from .engine import Engine
+from .install import get_chromium_audit_command
 from .logging_setup import configure_logging
 from .models import AuditSpec
 from .server import create_server
@@ -92,8 +94,7 @@ def main(argv=None):
                                     'Start the registered MCP server or chromium-audit bridge.',
                                     'The extension pairs and reconnects automatically when the local bridge is available.',
                                     'Run chromium-audit doctor, then audit a public web app.'],
-                          'mcp_server': {'command': str(Path(os.sys.executable).parent / 'chromium-audit'),
-                                         'args': ['--state-dir', str(store.state), '--output-dir', str(store.output), 'serve']}}
+                          'mcp_server': get_chromium_audit_command(project, store.state, store.output)}
                 result['extension_directory'] = str(extension)
             case 'install':
                 from .install import (
@@ -118,8 +119,16 @@ def main(argv=None):
                 elif args.target == 'codex':
                     result = install_codex(project, args.state_dir, args.output_dir)
             case 'bridge':
+                port = store.config['port']
+                try:
+                    server = make_server(store.config['token'], port)
+                except OSError as e:
+                    if e.errno != errno.EADDRINUSE:
+                        raise
+                    raise AuditError('port_conflict', f'Port {port} is already in use, usually by another chromium-audit '
+                                     'bridge or MCP server. Stop it, or let that server act as the bridge.') from e
                 print('Chromium audit bridge listening on loopback; pairing token is stored locally.', flush=True)
-                make_server(store.config['token'], store.config['port']).serve_forever()
+                server.serve_forever()
             case 'serve':
                 bridge.ensure()
                 create_server(engine).run(transport='stdio', show_banner=False)
