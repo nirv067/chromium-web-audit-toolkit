@@ -77,6 +77,7 @@ class AuditSpec(Model):
         u = urlsplit(value)
         if u.scheme not in {"https", "http"} or not u.hostname or u.username or u.password:
             raise ValueError("Use an http(s) URL without embedded credentials")
+        u.port  # raises ValueError for an out-of-range or non-numeric port
         return value
 
     @field_validator("goals")
