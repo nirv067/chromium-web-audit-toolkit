@@ -5,13 +5,13 @@ import assert from 'node:assert/strict';
 const store = {};
 const calls = [];
 const noopEvent = {addListener() {}};
-const state = {tab: {id: 5, url: 'https://app.test/page'}, attachError: null, sendFail: null};
+const state = {tabs: {}, attachError: null, sendFail: null};
 globalThis.__AUDIT_TEST__ = true;
 globalThis.chrome = {
   runtime: {id: 'ext', onMessage: noopEvent, onStartup: noopEvent, onInstalled: noopEvent, getPlatformInfo() {}},
   alarms: {create() {}, onAlarm: noopEvent},
   action: {onClicked: noopEvent},
-  tabs: {get: async () => state.tab, onActivated: noopEvent, onUpdated: noopEvent},
+  tabs: {get: async (id) => (state.tabs[id] || null), onActivated: noopEvent, onUpdated: noopEvent},
   windows: {onFocusChanged: noopEvent},
   storage: {
     local: {get: async () => ({}), set: async () => {}},
@@ -33,41 +33,44 @@ globalThis.chrome = {
   },
 };
 
-const {restoreSession, run, SESSION_KEY} = await import('../background.js');
-const saved = {tabId: 5, origin: 'https://app.test', allowPrivateNetwork: false};
-const reset = () => { calls.length = 0; state.attachError = null; state.sendFail = null; state.tab = {id: 5, url: 'https://app.test/page'}; };
+const {restoreSessions, run, sessions, SESSIONS_KEY} = await import('../background.js');
+const rec = (tabId, origin = 'https://app.test') => ({tabId, origin, allowPrivateNetwork: false});
+const exp = () => Date.now() + 1000;
+const reset = () => {
+  calls.length = 0; state.attachError = null; state.sendFail = null; sessions.clear();
+  state.tabs = {5: {id: 5, url: 'https://app.test/page'}, 6: {id: 6, url: 'https://other.test/'}};
+};
 
-test('restores session and reports restored in status', async () => {
-  reset(); store[SESSION_KEY] = saved;
-  const r = await restoreSession();
-  assert.equal(r.tabId, 5);
+test('restores every persisted tab and reports restored in status', async () => {
+  reset(); store[SESSIONS_KEY] = {5: rec(5), 6: rec(6, 'https://other.test')};
+  assert.deepEqual(await restoreSessions(), [5, 6]);
   for (const m of ['Runtime.enable', 'Network.enable', 'Page.enable', 'Fetch.enable', 'Page.getFrameTree', 'Log.enable', 'DOM.enable'])
     assert.ok(calls.includes(m), m);
-  const st = await run({type: 'status', expiresAt: Date.now() + 1000});
+  const st = await run({type: 'status', tabId: 5, expiresAt: exp()});
   assert.equal(st.restored, true);
   assert.equal(typeof st.restoredAt, 'number');
   assert.equal(st.network, 0);
-  await run({type: 'detach', expiresAt: Date.now() + 1000});
-  assert.equal(store[SESSION_KEY], undefined);
+  assert.equal(sessions.get(5).mainFrameId, 'F1');
+  await run({type: 'detach', tabId: 5, expiresAt: exp()});
+  assert.deepEqual(Object.keys(store[SESSIONS_KEY]), ['6']);
+  await run({type: 'detach', tabId: 6, expiresAt: exp()});
+  assert.deepEqual(store[SESSIONS_KEY], {});
 });
 
 test('already attached is treated as attached', async () => {
-  reset(); store[SESSION_KEY] = saved; state.attachError = 'Another debugger is already attached to the tab';
-  assert.ok(await restoreSession());
-  await run({type: 'detach', expiresAt: Date.now() + 1000});
+  reset(); store[SESSIONS_KEY] = {5: rec(5)}; state.attachError = 'Another debugger is already attached to the tab';
+  assert.deepEqual(await restoreSessions(), [5]);
 });
 
-test('origin mismatch drops the persisted session', async () => {
-  reset(); store[SESSION_KEY] = saved; state.tab = {id: 5, url: 'https://evil.test/'};
-  assert.equal(await restoreSession(), null);
-  assert.equal(store[SESSION_KEY], undefined);
-  assert.ok(!calls.includes('attach'));
+test('origin mismatch or missing tab drops only that record', async () => {
+  reset(); store[SESSIONS_KEY] = {5: rec(5, 'https://evil.test'), 6: rec(6, 'https://other.test'), 9: rec(9)};
+  assert.deepEqual(await restoreSessions(), [6]);
+  assert.deepEqual(Object.keys(store[SESSIONS_KEY]), ['6']);
 });
 
 test('failed enable drops the persisted session', async () => {
-  reset(); store[SESSION_KEY] = saved; state.sendFail = 'Network.enable';
-  assert.equal(await restoreSession(), null);
-  assert.equal(store[SESSION_KEY], undefined);
-  const st = await run({type: 'status', expiresAt: Date.now() + 1000});
-  assert.equal(st.attachedTabId, null);
+  reset(); store[SESSIONS_KEY] = {5: rec(5)}; state.sendFail = 'Network.enable';
+  assert.deepEqual(await restoreSessions(), []);
+  assert.deepEqual(store[SESSIONS_KEY], {});
+  assert.equal(sessions.size, 0);
 });
