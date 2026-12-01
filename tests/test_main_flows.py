@@ -249,8 +249,8 @@ def test_engine_save_failure_detaches_browser(toolkit, monkeypatch):
     with pytest.raises((OSError, AuditError)):
         start(engine)
 
-    assert any(c.get('type') == 'detach' for c in detach_calls), \
-        f'Expected detach call but got: {detach_calls}'
+    assert any(c.get('type') == 'detach' and c.get('tabId') == 7 for c in detach_calls), \
+        f'Expected detach call with tabId but got: {detach_calls}'
 
 
 # ---------------------------------------------------------------------------

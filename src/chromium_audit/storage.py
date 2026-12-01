@@ -40,9 +40,10 @@ def origin(url: str) -> str:
 
 def clean_url(url: str) -> str:
     u = urlsplit(url)
-    sensitive = re.compile(r"token|secret|password|auth|session|credential|signature|bearer|^code$|^key$|email|phone|ssn", re.I)
+    sensitive = re.compile(r"token|secret|password|passwd|pwd|auth|session|credential|signature|bearer|^code$|^key$|api[-_]?key|[-_]key$|jwt|email|phone|ssn", re.I)
     query = urlencode([(k, '[redacted]' if sensitive.search(k) else v) for k, v in parse_qsl(u.query)])
-    fragment = '' if sensitive.search(u.fragment) else u.fragment
+    fragment_keys = [k for k, _ in parse_qsl(u.fragment.rpartition('?')[2])]
+    fragment = '' if sensitive.search(u.fragment) or any(sensitive.search(k) for k in fragment_keys) else u.fragment
     segments = u.path.split('/')
     redact_next = False
     safe_segments = []
@@ -279,7 +280,10 @@ class Store:
 
     def history(self, target_origin: str, last_n: int = 10) -> dict:
         """Scan outputs directory for previous run records matching target_origin and compute historical quality trends."""
+        if not 1 <= last_n <= 1000:
+            raise AuditError('invalid_limit', 'History limit must be between 1 and 1000')
         matched_runs = []
+        seen_ids: set[str] = set()
         clean_target = origin(target_origin) if '://' in target_origin else target_origin.lower()
         if self.output.exists():
             runtime_files = list((self.state / 'runs').glob('*.json')) if (self.state / 'runs').exists() else []
@@ -288,16 +292,17 @@ class Store:
                 if child.is_file():
                     try:
                         r = json.loads(child.read_text())
-                        if child.parent == self.output / r.get('id', ''):
-                            self.save(r)
-                            child.unlink(missing_ok=True)
+                        # Read-only: never migrate here. Runtime copies are listed first and win over legacy ones.
+                        if r.get('id') in seen_ids:
+                            continue
+                        seen_ids.add(r.get('id'))
                         r_origin = r.get('origin', '')
                         if r_origin == clean_target or origin(r.get('spec', {}).get('url', '')) == clean_target:
                             matched_runs.append(r)
                     except Exception:
                         continue
 
-        matched_runs.sort(key=lambda r: r.get('created_at', ''))
+        matched_runs.sort(key=lambda r: str(r.get('created_at') or ''))
         matched_runs = matched_runs[-last_n:]
 
         history_items = []

@@ -190,10 +190,10 @@ uv run pytest tests/ -q
 uv run ruff check src tests
 node --check extension/background.js
 node --check extension/options.js
-node --test extension/tests/dispatch.test.mjs extension/tests/recovery.test.mjs
+node --test extension/tests/dispatch.test.mjs extension/tests/recovery.test.mjs extension/tests/audit.test.mjs
 uv build
 ```
 
-The suite has 105 Python tests and 9 extension tests. Tests cover actual decision rules: command expiration and uncertain outcomes, authentication boundaries, explicit tab selection, evidence integrity, assertion failures, limits, cleanup, concurrent runs, service worker recovery and missing comparison coverage. Tests using a fixture adapter are not represented as live browser tests.
+The suite has 149 Python tests and 15 extension tests. Tests cover actual decision rules: command expiration and uncertain outcomes, authentication boundaries, explicit tab selection, evidence integrity, assertion failures, limits, cleanup, concurrent runs, service worker recovery and missing comparison coverage. Tests using a fixture adapter are not represented as live browser tests.
 
 The underlying extension architecture is adapted from [damnitjoshua/dia-mcp](https://github.com/damnitjoshua/dia-mcp) at the revision in `vendor/provenance.json`. License notices for that project and axe-core are included in `vendor/`.

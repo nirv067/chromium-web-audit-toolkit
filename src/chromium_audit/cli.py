@@ -76,11 +76,15 @@ def main(argv=None):
     comp.add_argument('after')
     args = parser.parse_args(argv)
     configure_logging(args.log_level, args.log_format == 'json')
-    store = Store(args.state_dir, args.output_dir)
-    bridge = BridgeClient(store.config['token'], store.config['port'])
-    engine = Engine(store, Browser(bridge))
+    args.state_dir = args.state_dir.expanduser()
+    args.output_dir = args.output_dir.expanduser()
     result = None
     try:
+        if args.command not in {'quickstart', 'preview', 'install'}:
+            # Offline commands must not create state directories or fail on an unreadable store.
+            store = Store(args.state_dir, args.output_dir)
+            bridge = BridgeClient(store.config['token'], store.config['port'])
+            engine = Engine(store, Browser(bridge))
         match args.command:
             case 'setup':
                 project = Path(__file__).resolve().parents[2]
@@ -157,7 +161,7 @@ def main(argv=None):
                                                    allow_private_network=args.allow_private_network))
             case 'run':
                 bridge.ensure()
-                result = engine.discover(AuditSpec.model_validate_json(args.spec.read_text()))
+                result = engine.discover(AuditSpec.model_validate_json(args.spec.read_text(encoding='utf-8')))
             case 'status':
                 if args.watch and (args.interval < 0.25 or args.interval > 60):
                     raise ValueError('--interval must be between 0.25 and 60 seconds')
@@ -211,7 +215,7 @@ def format_doctor(result: dict) -> str:
             'Browser extension: connected',
             '',
             'Next: start an audit with your MCP client or run:',
-            '  uv run chromium-audit audit https://your-site.example',
+            '  chromium-audit audit https://your-site.example',
         ]
     elif bridge and bridge.get('ok'):
         lines = [
@@ -219,16 +223,16 @@ def format_doctor(result: dict) -> str:
             'Next steps:',
             '  1. Open chrome://extensions and make sure Chromium Web Audit Bridge is enabled.',
             '  2. Open the extension options page and choose “Retry connection”.',
-            '  3. Run this check again: uv run chromium-audit doctor --format text',
+            '  3. Run this check again: chromium-audit doctor --format text',
         ]
     else:
         lines = [
             'The local audit connection is not ready.',
             f"Details: {result.get('message', 'The local bridge did not respond.')}",
             'Next steps:',
-            '  1. Start your MCP server or run: uv run chromium-audit bridge',
+            '  1. Start your MCP server or run: chromium-audit bridge',
             '  2. Make sure the unpacked browser extension is enabled in chrome://extensions.',
-            '  3. Run this check again: uv run chromium-audit doctor --format text',
+            '  3. Run this check again: chromium-audit doctor --format text',
         ]
     if result.get('active_run'):
         lines.extend(['', f"Active audit: {result['active_run']}"])

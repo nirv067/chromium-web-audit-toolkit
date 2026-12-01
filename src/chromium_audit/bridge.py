@@ -5,11 +5,13 @@ import hmac
 import ipaddress
 import json
 import logging
+import math
 import re
 import threading
 import time
 import uuid
 from collections import deque
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -17,6 +19,11 @@ from urllib.request import Request, urlopen
 from .storage import AuditError
 
 _log = logging.getLogger(__name__)
+
+
+def _same(a: str, b: str) -> bool:
+    # compare_digest rejects non-ASCII str; request headers are latin-1 decoded and attacker controlled.
+    return hmac.compare_digest(a.encode('utf-8'), b.encode('utf-8'))
 
 
 class _RateLimiter:
@@ -120,7 +127,7 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
 
         def rate_limited(self) -> bool:
             # All legitimate traffic shares 127.0.0.1, so only throttle requests without the token.
-            if hmac.compare_digest(self.headers.get('Authorization', ''), 'Bearer ' + token):
+            if _same(self.headers.get('Authorization', ''), 'Bearer ' + token):
                 return False
             if not limiter.allow(self.client_address[0]):
                 self.reply(429, {'error': 'Too many requests'})
@@ -131,7 +138,7 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
             if self.headers.get('Host') not in {f'127.0.0.1:{port}', f'localhost:{port}'}:
                 self.reply(403, {'error': 'Invalid host'})
                 return False
-            if not hmac.compare_digest(self.headers.get('Authorization', ''), 'Bearer ' + token):
+            if not _same(self.headers.get('Authorization', ''), 'Bearer ' + token):
                 self.reply(401, {'error': 'Extension authorization expired; automatic pairing is required'})
                 return False
             request_origin = self.headers.get('Origin', '')
@@ -151,10 +158,10 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
             except ValueError:
                 return None
             origin = f'chrome-extension://{match.group(1)}'
-            if not hmac.compare_digest(self.headers.get('X-Audit-Extension', ''), match.group(1)):
+            if not _same(self.headers.get('X-Audit-Extension', ''), match.group(1)):
                 return None
             request_origin = self.headers.get('Origin', '')
-            return origin if not request_origin or hmac.compare_digest(request_origin, origin) else None
+            return origin if not request_origin or _same(request_origin, origin) else None
 
         def pair_preflight_origin(self):
             match = re.fullmatch(r'/pair/([a-p]{32})', self.path)
@@ -168,7 +175,7 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
             origin = f'chrome-extension://{match.group(1)}'
             requested_headers = {name.strip().lower() for name in
                                  self.headers.get('Access-Control-Request-Headers', '').split(',')}
-            if (not hmac.compare_digest(self.headers.get('Origin', ''), origin) or
+            if (not _same(self.headers.get('Origin', ''), origin) or
                     self.headers.get('Access-Control-Request-Method', '').upper() != 'GET' or
                     'x-audit-extension' not in requested_headers):
                 return None
@@ -229,7 +236,7 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
                 if not isinstance(payload, dict):
                     raise ValueError('Expected object')
                 if self.path == '/result':
-                    if not hmac.compare_digest(self.headers.get('X-Audit-Client', ''), bus.client):
+                    if not _same(self.headers.get('X-Audit-Client', ''), bus.client or ''):
                         return self.reply(403, {'error': 'Different extension profile'})
                     bus.result(payload)
                     return self.reply(200, {'ok': True})
@@ -237,7 +244,10 @@ def make_server(token: str, port: int) -> ThreadingHTTPServer:
                     cmd = payload['cmd']
                     if not isinstance(cmd, dict) or not isinstance(cmd.get('type'), str):
                         raise ValueError('Invalid command')
-                    timeout = min(max(float(payload.get('timeout', 30)), 0.05), 60)
+                    timeout = float(payload.get('timeout', 30))
+                    if math.isnan(timeout):
+                        raise ValueError('Invalid timeout')
+                    timeout = min(max(timeout, 0.05), 60)
                     return self.reply(200, bus.call(cmd, timeout))
                 self.reply(404, {'error': 'Not found'})
             except (ValueError, KeyError, TypeError):
@@ -262,12 +272,17 @@ class BridgeClient:
                       headers={'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json'})
         try:
             with urlopen(req, timeout=timeout) as response:
-                return json.load(response)
+                data = json.load(response)
+            if not isinstance(data, dict):
+                raise ValueError('Expected object')
+            return data
         except HTTPError as e:
             raise AuditError('bridge_auth' if e.code in {401, 403} else 'bridge_error',
                              f'Bridge returned HTTP {e.code}; check local pairing and port') from e
+        except (ValueError, HTTPException) as e:
+            raise AuditError('port_conflict', 'A different service uses the configured port') from e
         except (URLError, TimeoutError, OSError) as e:
-            raise AuditError('bridge_unreachable', 'Local bridge is unavailable; run chromium-audit doctor') from e
+            raise AuditError('bridge_unreachable', 'Local bridge is not running. Start your MCP client (its chromium-audit server runs the bridge) or run: chromium-audit bridge') from e
 
     def ensure(self):
         with self.lock:

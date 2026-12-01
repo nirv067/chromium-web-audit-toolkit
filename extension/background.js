@@ -70,22 +70,33 @@ const MAX_NETWORK_RECORDS = 1000;
 function activeSession() {
   return sessions.size > 0 ? sessions.values().next().value : null;
 }
+// Only unambiguous with exactly one session; with several, a tab-less command must not
+// silently act on whichever tab happens to be first.
 function activeTabId() {
-  return sessions.size > 0 ? sessions.keys().next().value : null;
+  return sessions.size === 1 ? sessions.keys().next().value : null;
 }
 // Legacy globals pointing at the first session (kept for the keepAlive alarm check)
 Object.defineProperty(globalThis, 'attachedTabId', { get: () => activeTabId() });
+
+function isPrivateIPv4(octets) {
+  const [a, b] = octets;
+  return a === 0 || a === 10 || a === 127 || a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19));
+}
 
 function isPrivateUrl(value) {
   const host = new URL(value).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (host === 'localhost' || /\.(localhost|local|internal|test|invalid)$/.test(host)) return true;
   const octets = host.split('.').map(Number);
-  if (octets.length === 4 && octets.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) {
-    const [a, b] = octets;
-    return a === 0 || a === 10 || a === 127 || a >= 224 ||
-      (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
-      (a === 198 && (b === 18 || b === 19));
+  if (octets.length === 4 && octets.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) return isPrivateIPv4(octets);
+  if (!host.includes(':')) return false;  // not an IPv6 literal; fc/fd/fe80 prefixes are legal hostnames
+  // URL normalises ::ffff:a.b.c.d to ::ffff:xxxx:yyyy; judge the embedded IPv4 address.
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+  if (mapped) {
+    const hi = parseInt(mapped[1], 16), lo = parseInt(mapped[2], 16);
+    return isPrivateIPv4([hi >> 8, hi & 255, lo >> 8, lo & 255]);
   }
   return host === '::1' || host === '::' || /^(fc|fd|fe[89ab])/.test(host);
 }
@@ -112,12 +123,17 @@ async function send(method, params = {}, tabId = null) {
   const tid = tabId ?? activeTabId();
   if (tid == null) throw new Error('not attached to a tab');
   const timeoutMs = 30000;
-  return Promise.race([
-    chrome.debugger.sendCommand({ tabId: tid }, method, params),
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error(`CDP ${method} timed out after ${timeoutMs}ms`)), timeoutMs)
-    ),
-  ]);
+  let timer;
+  try {
+    return await Promise.race([
+      chrome.debugger.sendCommand({ tabId: tid }, method, params),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`CDP ${method} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // Persist only non-sensitive metadata (one record per tabId); never net/console logs.
@@ -187,7 +203,15 @@ async function attach(tabId, expectedOrigin, allowPrivate = false) {
   await chrome.debugger.attach({ tabId }, '1.3');
   const session = { origin: expectedOrigin, mainFrameId: null, allowPrivateNetwork: !!allowPrivate, lastDialog: null, net: new Map(), consoleLog: [] };
   sessions.set(tabId, session);
-  await enableDomains(tabId, session);
+  try {
+    await enableDomains(tabId, session);
+  } catch (e) {
+    // A session without mainFrameId would let top-level navigations skip origin enforcement.
+    sessions.delete(tabId);
+    try { await chrome.debugger.detach({ tabId }); } catch (e2) {}
+    await persistSessions();
+    throw e;
+  }
   await persistSessions();
   return { tabId, url: tab.url, title: tab.title };
 }
@@ -294,6 +318,8 @@ async function run(cmd) {
   if (Date.now() > cmd.expiresAt) throw new Error('Command expired before execution');
   const tid = cmd.tabId != null ? cmd.tabId : activeTabId();
   const session = tid != null ? sessions.get(tid) : null;
+  if (tid == null && sessions.size > 1 && !['status', 'list_tabs', 'create_tab'].includes(cmd.type))
+    throw new Error('tabId is required while several tabs are attached');
   if (tid != null && !['attach', 'activate_tab', 'close_tab'].includes(cmd.type) && !session) throw new Error('Wrong attached tab; select the intended page explicitly');
   if (cmd.type === 'navigate') {
     if (!cmd.expectedOrigin) throw new Error('expectedOrigin is required for navigate commands');
@@ -553,4 +579,4 @@ chrome.runtime.onInstalled.addListener(() => wake());
 
 if (!globalThis.__AUDIT_TEST__) wake();
 
-export { restoreSessions, run, sessions, SESSIONS_KEY, dispatch, lanes };
+export { restoreSessions, run, sessions, SESSIONS_KEY, dispatch, lanes, isPrivateUrl, send, attach };
