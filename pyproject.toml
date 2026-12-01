@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "chromium-web-audit-toolkit"
-version = "0.2.0"
+version = "0.2.1"
 description = "Local evidence-led public web app audits through Chromium browsers and MCP clients"
 requires-python = ">=3.12"
 dependencies = ["fastmcp>=3.0,<4", "pydantic>=2.10,<3", "pillow>=10.0.0"]
