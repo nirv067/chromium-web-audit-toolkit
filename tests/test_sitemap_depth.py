@@ -5,11 +5,11 @@ from chromium_audit.models import AuditSpec, Limits
 
 
 def index(*locs):
-    return '<sitemapindex>' + ''.join(f'<sitemap><loc>{l}</loc></sitemap>' for l in locs) + '</sitemapindex>'
+    return '<sitemapindex>' + ''.join(f'<sitemap><loc>{loc}</loc></sitemap>' for loc in locs) + '</sitemapindex>'
 
 
 def urlset(*locs):
-    return '<urlset>' + ''.join(f'<url><loc>{l}</loc></url>' for l in locs) + '</urlset>'
+    return '<urlset>' + ''.join(f'<url><loc>{loc}</loc></url>' for loc in locs) + '</urlset>'
 
 
 def setup(toolkit, docs, **limits):
@@ -41,7 +41,7 @@ def test_nested_index_beyond_depth_not_fetched(toolkit):
     engine, run, fetched = setup(toolkit, docs, sitemap_depth=1)
     assert engine._fetch_sitemap(run, 'https://app.test/') == []
     assert B not in fetched and C not in fetched and A in fetched
-    assert any('depth limit 1 reached (1 nested sitemaps not fetched)' in l for l in run['limitations'])
+    assert any('depth limit 1 reached (1 nested sitemaps not fetched)' in note for note in run['limitations'])
 
 
 def test_depth_zero_root_only(toolkit):
@@ -79,7 +79,7 @@ def test_fetch_cap_honored(toolkit):
     engine, run, fetched = setup(toolkit, docs, sitemap_fetches=3)
     engine._fetch_sitemap(run, 'https://app.test/')
     assert len(fetched) == 3
-    assert any('fetch limit 3 reached' in l for l in run['limitations'])
+    assert any('fetch limit 3 reached' in note for note in run['limitations'])
 
 
 def test_deep_paths_dropped(toolkit):
@@ -87,7 +87,7 @@ def test_deep_paths_dropped(toolkit):
     docs = {ROOT: urlset(deep, 'https://app.test/a/b')}
     engine, run, _ = setup(toolkit, docs, max_path_depth=3)
     assert engine._fetch_sitemap(run, 'https://app.test/') == ['https://app.test/a/b']
-    assert any('deeper than 3 path segments' in l for l in run['limitations'])
+    assert any('deeper than 3 path segments' in note for note in run['limitations'])
 
 
 @pytest.mark.parametrize('kw', [
@@ -100,5 +100,5 @@ def test_models_reject_out_of_range(kw):
 
 
 def test_defaults():
-    l = Limits()
-    assert (l.sitemap_depth, l.sitemap_fetches, l.max_path_depth) == (2, 10, 8)
+    limits = Limits()
+    assert (limits.sitemap_depth, limits.sitemap_fetches, limits.max_path_depth) == (2, 10, 8)
