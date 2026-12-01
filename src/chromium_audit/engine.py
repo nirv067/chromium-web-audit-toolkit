@@ -9,15 +9,7 @@ import time
 import uuid
 from contextlib import contextmanager
 
-try:
-    import fcntl as _fcntl
-
-    def _flock_ex(f): _fcntl.flock(f, _fcntl.LOCK_EX)
-    def _flock_un(f): _fcntl.flock(f, _fcntl.LOCK_UN)
-except ImportError:
-    # Windows: no fcntl; fall back to no-op (threading.RLock still guards single-process access)
-    def _flock_ex(f): pass
-    def _flock_un(f): pass
+from .locking import lock_exclusive as _flock_ex, unlock as _flock_un
 
 try:
     from PIL import Image as _PILImage, ImageDraw as _PILImageDraw
@@ -57,21 +49,38 @@ class Engine:
     def __init__(self, store, browser):
         self.store, self.browser = store, browser
         self.lock = threading.RLock()
+        self._run_locks: dict[str, threading.RLock] = {}
+
+    def _run_lock(self, run_id: str) -> threading.RLock:
+        with self.lock:
+            if run_id not in self._run_locks:
+                self._run_locks[run_id] = threading.RLock()
+            return self._run_locks[run_id]
 
     @contextmanager
-    def exclusive(self):
-        with self.lock, (self.store.state / 'engine.lock').open('a') as lockfile:
-            _flock_ex(lockfile)
-            try:
-                yield
-            finally:
-                _flock_un(lockfile)
+    def exclusive(self, run_id: str | None = None):
+        if run_id:
+            lock_path = self.store.state / 'runs' / f'{run_id}.lock'
+            lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with self._run_lock(run_id), lock_path.open('a') as lockfile:
+                _flock_ex(lockfile)
+                try:
+                    yield
+                finally:
+                    _flock_un(lockfile)
+        else:
+            with self.lock, (self.store.state / 'engine.lock').open('a') as lockfile:
+                _flock_ex(lockfile)
+                try:
+                    yield
+                finally:
+                    _flock_un(lockfile)
 
     @contextmanager
     def working(self, run_id, allow_blocked=False):
-        with self.exclusive():
+        with self.exclusive(run_id):
             run = self.store.load(run_id)
-            if self.store.active() != run_id or run['status'] not in ({'running', 'blocked'} if allow_blocked else {'running'}):
+            if not self.store.is_active(run_id) or run['status'] not in ({'running', 'blocked'} if allow_blocked else {'running'}):
                 raise AuditError('inactive_run', 'Run is not active; use audit_status(resume=true) for a blocked run')
             if run['active_seconds'] >= run['spec']['limits']['active_minutes'] * 60:
                 raise AuditError('time_limit', 'Active automation time limit reached; finish this run')
@@ -126,8 +135,6 @@ class Engine:
 
     def start(self, spec: AuditSpec, page_id: int | None = None):
         with self.exclusive():
-            if self.store.active():
-                raise AuditError('run_conflict', 'Finish the current run before starting another')
             ensure_network_target(spec.url, spec.allow_private_network)
             if spec.baseline_run_id:
                 baseline = self.store.load(spec.baseline_run_id)
@@ -173,9 +180,9 @@ class Engine:
             except Exception:
                 run['status'] = 'blocked'
                 self.store.save(run)
-                self.store.set_active(rid)
+                self.store.add_active(rid)
                 raise AuditError('start_blocked', f'Run {rid} was created but page loading is blocked; inspect status and resume')
-            self.store.set_active(rid)
+            self.store.add_active(rid)
             self.store.save(run)
             return {'run_id': rid, 'page_id': page_id, 'status': run['status'], 'output_directory': str(self.store.directory(rid))}
 
@@ -183,7 +190,7 @@ class Engine:
         with self.exclusive():
             run = self.store.load(run_id)
             if resume:
-                if self.store.active() != run_id or run['status'] != 'blocked':
+                if not self.store.is_active(run_id) or run['status'] != 'blocked':
                     raise AuditError('not_resumable', 'Only the active blocked run can be resumed')
                 self.browser.bridge.ensure()
                 self.browser.select(run['tab_id'], run['origin'],
@@ -1175,8 +1182,8 @@ class Engine:
     def finish(self, run_id, run_cleanup=True):
         with self.exclusive():
             run = self.store.load(run_id)
-            if self.store.active() != run_id:
-                raise AuditError('inactive_run', 'This run is not the active run')
+            if not self.store.is_active(run_id):
+                raise AuditError('inactive_run', 'This run is not an active run')
             # Cleanup is bounded by the declared list, independent of exploration limits.
             if run_cleanup:
                 for journey in run['spec']['journeys']:
@@ -1199,7 +1206,7 @@ class Engine:
             run['status'] = 'completed_with_limitations' if run['status'] == 'blocked' or run['cleanup_errors'] else 'completed'
             run['finished_at'] = now()
             self.store.save(run)
-            self.store.set_active(None)
+            self.store.remove_active(run_id)
             paths = export(self.store, run)
             comparison = None
             if run['spec'].get('baseline_run_id'):
