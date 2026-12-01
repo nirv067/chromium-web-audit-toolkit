@@ -1,6 +1,7 @@
 """Cross-platform blocking exclusive file locks (POSIX flock / Windows msvcrt)."""
 from __future__ import annotations
 
+import errno
 import sys
 
 if sys.platform == "win32":
@@ -13,8 +14,9 @@ if sys.platform == "win32":
             try:
                 msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
                 return
-            except OSError:
-                continue
+            except OSError as e:
+                if e.errno != errno.EDEADLOCK:
+                    raise
 
     def unlock(f) -> None:
         f.seek(0)
