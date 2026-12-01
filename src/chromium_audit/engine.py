@@ -1225,39 +1225,92 @@ class Engine:
         with self.exclusive():
             return compare(self.store, self.store.load(before_id), self.store.load(after_id))
 
+    def _fetch_sitemap_doc(self, run, url: str):
+        js = f"""
+        (async () => {{
+            try {{
+                const res = await fetch({json.dumps(url)}, {{ method: 'GET', headers: {{ 'Accept': 'application/xml, text/xml, */*' }} }});
+                if (res.ok) {{
+                    const text = await res.text();
+                    return {{ ok: true, text: text.slice(0, 500000) }};
+                }}
+                return {{ ok: false, status: res.status }};
+            }} catch (e) {{
+                return {{ ok: false, error: String(e) }};
+            }}
+        }})()
+        """
+        try:
+            resp = self.browser.evaluate(run, js, timeout=8)
+        except Exception:
+            return None
+        if isinstance(resp, dict) and resp.get('ok') and resp.get('text'):
+            return resp['text']
+        return None
+
+    @staticmethod
+    def _path_too_deep(url: str, max_depth: int) -> bool:
+        return len([s for s in urlsplit(url).path.split('/') if s]) > max_depth
+
     def _fetch_sitemap(self, run, base_url: str) -> list[str]:
-        sitemap_paths = ['/sitemap.xml', '/sitemap_index.xml', '/sitemap']
-        found_urls = []
+        """BFS over sitemap documents with depth, fetch-count, origin and loop guards.
+
+        Truncation is appended to run['limitations'] (caller persists the run).
+        """
+        limits = run['spec']['limits']
+        max_depth = limits.get('sitemap_depth', 2)
+        max_fetches = limits.get('sitemap_fetches', 10)
+        max_path = limits.get('max_path_depth', 8)
         base_origin = origin(base_url)
-        for sm_path in sitemap_paths:
-            try:
-                target_sm = base_origin + sm_path
-                js = f"""
-                (async () => {{
-                    try {{
-                        const res = await fetch({json.dumps(target_sm)}, {{ method: 'GET', headers: {{ 'Accept': 'application/xml, text/xml, */*' }} }});
-                        if (res.ok) {{
-                            const text = await res.text();
-                            return {{ ok: true, text: text.slice(0, 500000) }};
-                        }}
-                        return {{ ok: false, status: res.status }};
-                    }} catch (e) {{
-                        return {{ ok: false, error: String(e) }};
-                    }}
-                }})()
-                """
-                resp = self.browser.evaluate(run, js, timeout=8)
-                if resp and resp.get('ok') and resp.get('text'):
-                    xml_text = resp['text']
-                    locs = re.findall(r'<loc>\s*(https?://[^<\s]+)\s*</loc>', xml_text, re.I)
+        junk = re.compile(r'logout|signout|delete|remove|unsubscribe|checkout|purchase|confirm|\.(png|jpg|jpeg|gif|svg|pdf|css|js|webp|ico|woff|woff2)$', re.I)
+        found_urls: list[str] = []
+        visited: set[str] = set()
+        fetches = 0
+        depth_skipped = 0
+        fetch_skipped = 0
+        deep_dropped = 0
+        for sm_path in ['/sitemap.xml', '/sitemap_index.xml', '/sitemap']:
+            queue = [(base_origin + sm_path, 0)]
+            while queue:
+                sm_url, depth = queue.pop(0)
+                if sm_url in visited:
+                    continue
+                if fetches >= max_fetches:
+                    fetch_skipped += 1
+                    continue
+                visited.add(sm_url)
+                fetches += 1
+                xml_text = self._fetch_sitemap_doc(run, sm_url)
+                if not xml_text:
+                    continue
+                locs = re.findall(r'<loc>\s*(https?://[^<\s]+)\s*</loc>', xml_text, re.I)
+                if re.search(r'<sitemapindex', xml_text, re.I):
                     for loc in locs:
-                        cleaned = clean_url(loc)
-                        if origin(cleaned) == base_origin and cleaned not in found_urls and not re.search(r'logout|signout|delete|remove|unsubscribe|checkout|purchase|confirm|\.(png|jpg|jpeg|gif|svg|pdf|css|js|webp|ico|woff|woff2)$', cleaned, re.I):
-                            found_urls.append(cleaned)
-                    if found_urls:
-                        break
-            except Exception:
-                continue
+                        child = clean_url(loc)
+                        if origin(child) != base_origin or child in visited:
+                            continue
+                        if depth >= max_depth:
+                            depth_skipped += 1
+                        else:
+                            queue.append((child, depth + 1))
+                    continue
+                for loc in locs:
+                    cleaned = clean_url(loc)
+                    if origin(cleaned) != base_origin or cleaned in found_urls or junk.search(cleaned):
+                        continue
+                    if self._path_too_deep(cleaned, max_path):
+                        deep_dropped += 1
+                        continue
+                    found_urls.append(cleaned)
+            if found_urls:
+                break
+        notes = run.setdefault('limitations', [])
+        if depth_skipped:
+            notes.append(f'Sitemap discovery truncated: depth limit {max_depth} reached ({depth_skipped} nested sitemaps not fetched)')
+        if fetch_skipped:
+            notes.append(f'Sitemap discovery truncated: fetch limit {max_fetches} reached ({fetch_skipped} sitemaps not fetched)')
+        if deep_dropped:
+            notes.append(f'Sitemap discovery dropped {deep_dropped} URLs deeper than {max_path} path segments')
         return found_urls[:500]
 
     def discover(self, spec):
@@ -1267,9 +1320,12 @@ class Engine:
         run = self.store.load(rid)
         if getattr(spec, 'crawl_sitemap', True):
             try:
+                before = len(run['limitations'])
                 for sm_url in self._fetch_sitemap(run, spec.url):
                     if sm_url not in queue and sm_url not in seen:
                         queue.append(sm_url)
+                if len(run['limitations']) != before:
+                    self.store.save(run)
             except Exception:
                 pass
         try:
@@ -1285,7 +1341,7 @@ class Engine:
                     link_url = link['url']
                     u = urlsplit(link_url)
                     if origin(link_url) == origin(spec.url) and u.scheme in {'http', 'https'} and not u.query and not re.search(r'logout|signout|delete|remove|unsubscribe|checkout|purchase|confirm|\.(png|jpg|jpeg|gif|svg|pdf|css|js|webp|ico|woff|woff2)$', u.path, re.I):
-                        if link_url not in seen and link_url not in queue:
+                        if link_url not in seen and link_url not in queue and not self._path_too_deep(link_url, spec.limits.max_path_depth):
                             queue.append(link_url)
                 for viewport in spec.viewports:
                     self.capture(rid, label='page', viewport=viewport)
